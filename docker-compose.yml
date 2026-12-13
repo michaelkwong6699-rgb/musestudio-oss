@@ -1,0 +1,58 @@
+# Local stack: docker compose up --build   →  site http://localhost:3000 · admin http://localhost:3000/admin · mail http://localhost:8025
+# Everything runs in DEVELOPMENT mode with mock payments / age verification / moderation / providers.
+x-api-env: &api-env
+  NODE_ENV: development            # production refuses to start with mock services (see README "Production checklist")
+  DATABASE_URL: postgres://muse:muse@postgres:5432/muse
+  REDIS_URL: redis://redis:6379
+  SMTP_URL: smtp://mailpit:1025
+  PUBLIC_BASE_URL: http://localhost:3000
+  API_PUBLIC_URL: http://localhost:3000/api/v1
+  STORAGE_LOCAL_DIR: /data/storage
+  GEO_DEFAULT_COUNTRY: ${GEO_DEFAULT_COUNTRY:-US}
+  NOWPAYMENTS_MODE: ${NOWPAYMENTS_MODE:-mock}
+  NOWPAYMENTS_API_KEY: ${NOWPAYMENTS_API_KEY:-}
+  NOWPAYMENTS_IPN_SECRET: ${NOWPAYMENTS_IPN_SECRET:-dev-ipn-secret}
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment: { POSTGRES_USER: muse, POSTGRES_PASSWORD: muse, POSTGRES_DB: muse }
+    volumes: [pgdata:/var/lib/postgresql/data]
+    ports: ["5432:5432"]
+    healthcheck: { test: ["CMD-SHELL", "pg_isready -U muse"], interval: 3s, retries: 20 }
+  redis:
+    image: redis:7-alpine
+    ports: ["6379:6379"]
+    healthcheck: { test: ["CMD", "redis-cli", "ping"], interval: 3s, retries: 20 }
+  mailpit:
+    image: axllent/mailpit:v1.21
+    ports: ["8025:8025", "1025:1025"]
+
+  api:
+    build: { context: ., dockerfile: apps/api/Dockerfile }
+    environment: *api-env
+    volumes: [storage:/data/storage]
+    ports: ["4000:4000"]
+    depends_on: { postgres: { condition: service_healthy }, redis: { condition: service_healthy } }
+  # One-shot: seeds regions, blocklist, assets, packages, providers, staff + demo users, 40 gallery images.
+  # Staff TOTP secrets are printed ONCE in this container's log:  docker compose logs seed
+  seed:
+    build: { context: ., dockerfile: apps/api/Dockerfile }
+    command: ["sh", "-c", "node dist/db/migrate.js && node dist/db/seed.js"]
+    environment: *api-env
+    volumes: [storage:/data/storage]
+    depends_on: { postgres: { condition: service_healthy }, redis: { condition: service_healthy } }
+    restart: "no"
+  worker:
+    build: { context: ., dockerfile: apps/api/Dockerfile }
+    command: ["node", "dist/worker.js"]
+    environment: *api-env
+    volumes: [storage:/data/storage]
+    depends_on: { api: { condition: service_started }, seed: { condition: service_completed_successfully } }
+  web:
+    build: { context: ., dockerfile: apps/web/Dockerfile, args: { API_INTERNAL_URL: http://api:4000 } }
+    environment: { API_INTERNAL_URL: http://api:4000, GEO_DEV_OVERRIDE: "true" }
+    ports: ["3000:3000"]
+    depends_on: [api]
+
+volumes: { pgdata: {}, storage: {} }

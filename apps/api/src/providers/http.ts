@@ -1,0 +1,24 @@
+import type { GenerateResult } from './types.js';
+
+export async function fetchJson(url: string, init: RequestInit & { timeoutMs?: number }) {
+  const res = await fetch(url, { ...init, signal: AbortSignal.timeout(init.timeoutMs ?? 120_000) });
+  const text = await res.text();
+  let body: any;
+  try { body = JSON.parse(text); } catch { body = { raw: text.slice(0, 500) }; }
+  return { status: res.status, ok: res.ok, body };
+}
+
+/** Map an HTTP failure to our result codes. 400-class content refusals are NOT retryable and must not fail over. */
+export function httpFailure(status: number, body: any, contentRefusal: (b: any) => boolean): GenerateResult {
+  if (contentRefusal(body)) return { status: 'rejected_by_provider', error: { code: 'PROVIDER_CONTENT_REFUSAL', message: JSON.stringify(body).slice(0, 300), retryable: false } };
+  const retryable = status === 429 || status >= 500 || status === 408;
+  return { status: 'failed', error: { code: `HTTP_${status}`, message: JSON.stringify(body).slice(0, 300), retryable } };
+}
+
+export async function download(url: string): Promise<{ bytes: Buffer; mime: string }> {
+  const r = await fetch(url, { signal: AbortSignal.timeout(60_000) });
+  if (!r.ok) throw new Error(`download ${r.status}`);
+  return { bytes: Buffer.from(await r.arrayBuffer()), mime: r.headers.get('content-type') ?? 'image/png' };
+}
+
+export const timeoutResult = (e: unknown): GenerateResult => ({ status: 'failed', error: { code: 'TIMEOUT_OR_NETWORK', message: (e as Error).message, retryable: true } });

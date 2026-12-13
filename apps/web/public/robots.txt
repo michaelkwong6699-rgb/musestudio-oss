@@ -1,0 +1,5 @@
+User-agent: *
+Disallow: /gallery
+Disallow: /studio
+Disallow: /admin
+Allow: /age-gate

@@ -1,0 +1,14 @@
+{
+  "name": "musestudio",
+  "private": true,
+  "license": "MIT",
+  "workspaces": ["apps/api", "apps/web"],
+  "scripts": {
+    "dev:api": "npm -w apps/api run dev",
+    "dev:worker": "npm -w apps/api run worker",
+    "dev:web": "npm -w apps/web run dev",
+    "migrate": "npm -w apps/api run migrate",
+    "seed": "npm -w apps/api run seed",
+    "test": "npm -w apps/api test"
+  }
+}
