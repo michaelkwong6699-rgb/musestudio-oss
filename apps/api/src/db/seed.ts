@@ -43,12 +43,14 @@ function privateBlocklist(): [string, string, string?][] {
     console.log('[seed] no private blocklist file; only the base terms are seeded');
     return [];
   }
-  const rows = JSON.parse(readFileSync(file, 'utf8'));
-  const ok = Array.isArray(rows) && rows.every((r) => Array.isArray(r) && typeof r[0] === 'string' && typeof r[1] === 'string'
-    && (r[2] === undefined || ['contains', 'word', 'regex'].includes(r[2])));
-  if (!ok) throw new Error(`${file}: expected [["term", "category", "contains" | "word" | "regex"], ...]`);
+  // Two accepted shapes: ["term", "category", "mode"?] or { "term", "category", "match_mode"? }.
+  const raw = JSON.parse(readFileSync(file, 'utf8'));
+  if (!Array.isArray(raw)) throw new Error(`${file}: expected a JSON array`);
+  const rows = raw.map((r: any): [string, string, string?] => (Array.isArray(r) ? [r[0], r[1], r[2]] : [r?.term, r?.category, r?.match_mode]));
+  const bad = rows.find(([t, c, m]) => typeof t !== 'string' || !t || typeof c !== 'string' || !c || (m !== undefined && m !== null && !['contains', 'word', 'regex'].includes(m)));
+  if (bad) throw new Error(`${file}: invalid entry ${JSON.stringify(bad)}; expected ["term", "category", "contains" | "word" | "regex"] or {term, category, match_mode}`);
   console.log(`[seed] private blocklist: ${rows.length} terms from ${file}`);
-  return rows;
+  return rows.map(([t, c, m]) => (m ? [t, c, m] : [t, c]));
 }
 
 async function main() {

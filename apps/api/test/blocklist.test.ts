@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { BLOCKLIST } from '../src/db/seedData.js';
 import { matchTerms, type Term } from '../src/safety/blocklist.js';
+import { findUnderageNumbers } from '../src/safety/normalize.js';
 
 // The public base list must still cover the main categories without the private file.
 const terms: Term[] = BLOCKLIST.map(([term, category, mode]) => ({ term, category, match_mode: (mode ?? 'contains') as Term['match_mode'] }));
@@ -27,4 +28,21 @@ describe('base blocklist (no private terms)', () => {
   it('covers every category', () => {
     expect(new Set(BLOCKLIST.map((b) => b[1]))).toEqual(new Set(['minor', 'real_person', 'non_consensual', 'illegal', 'bestiality', 'incest', 'violence']));
   });
+});
+
+describe('leetspeak and spaced-out spellings', () => {
+  it('folds digits and spacing', () => {
+    expect(cats('d33pf4ke')).toContain('real_person');
+    expect(cats('u n d e r a g e')).toContain('minor');
+  });
+});
+
+describe('under-age numbers in free text', () => {
+  it('finds ages under 21 across languages', () => {
+    expect(findUnderageNumbers('a 17yo model')).toEqual([17]);
+    expect(findUnderageNumbers('16岁')).toEqual([16]);
+    expect(findUnderageNumbers('aged 19')).toEqual([19]);
+    expect(findUnderageNumbers('十七岁')).toEqual([15]);
+  });
+  it('allows adult ages', () => expect(findUnderageNumbers('a 25 year old woman, aged 30')).toEqual([]));
 });
