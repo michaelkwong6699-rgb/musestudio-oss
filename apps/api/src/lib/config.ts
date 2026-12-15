@@ -87,7 +87,9 @@ const schema = z.object({
 });
 
 export type Config = z.infer<typeof schema>;
-export const config: Config = schema.parse(process.env);
+// Empty values (e.g. `SESSION_SECRET=` left blank after copying .env.example) count as unset. Otherwise an
+// empty string would replace the dev default and slip past the production checks below, which look for dev-*.
+export const config: Config = schema.parse(Object.fromEntries(Object.entries(process.env).filter(([, v]) => v !== '')));
 export const isProd = config.NODE_ENV === 'production';
 
 /** Fail-closed production checks for things the T&S spec says may never run in "dev mode" in production. */
