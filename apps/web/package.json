@@ -1,7 +1,7 @@
 {
   "name": "@musestudio/web",
   "private": true,
-  "license": "MIT",
+  "license": "AGPL-3.0-only",
   "scripts": {
     "dev": "next dev -p 3000",
     "build": "next build",

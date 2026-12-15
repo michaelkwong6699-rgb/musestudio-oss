@@ -1,7 +1,7 @@
 {
   "name": "musestudio",
   "private": true,
-  "license": "MIT",
+  "license": "AGPL-3.0-only",
   "workspaces": ["apps/api", "apps/web"],
   "scripts": {
     "dev:api": "npm -w apps/api run dev",

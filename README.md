@@ -108,4 +108,8 @@ The repo ships a base list of obvious category words (`BLOCKLIST` in `apps/api/s
 Upscale and inpaint (P1 in the PRD) — pricing keys exist, endpoints do not.
 
 ## License
-MIT, see [LICENSE](LICENSE).
+Copyright (C) 2026 michaelkwong6699-rgb
+
+GNU Affero General Public License v3.0 only (`AGPL-3.0-only`), see [LICENSE](LICENSE).
+
+In short: you may use, modify and redistribute this code, but anything you build from it must be released under the same license with its source. That includes running a modified version as a network service: AGPL section 13 requires you to offer its users the complete corresponding source code, for example through a link in the site footer.
