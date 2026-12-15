@@ -20,7 +20,7 @@ export async function adminConfig(app: FastifyInstance) {
   app.put('/admin/regions', async (req) => {
     const me = staff(req, 'regions');
     const b = Region.parse(req.body);
-    if (b.country_code === 'CN' && !b.subdivision && b.mode !== 'blocked') throw badRequest('HARD_LINE', 'Mainland China must remain blocked (product decision 2026-12-04).');
+    if (b.country_code === 'CN' && !b.subdivision && b.mode !== 'blocked') throw badRequest('HARD_LINE', 'Mainland China must remain blocked.');
     const before = await one('SELECT * FROM region_policies WHERE country_code=$1 AND subdivision=$2', [b.country_code, b.subdivision]);
     await q(`INSERT INTO region_policies(country_code, subdivision, mode, min_age, av_required, nsfw_min_level, force_censor, warning_label, note)
              VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9) ON CONFLICT (country_code, subdivision) DO UPDATE SET mode=$3, min_age=$4, av_required=$5, nsfw_min_level=$6, force_censor=$7, warning_label=$8, note=$9`,
