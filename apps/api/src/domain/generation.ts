@@ -15,6 +15,7 @@ export interface Actor { id: string; status: string; email_verified_at: string |
 /** Shared by /studio/estimate and /generations: validate + policy + compile + route + price. */
 export async function prepare(user: Actor, access: Access, body: any) {
   let recipe: Recipe;
+  body ??= {};
   try {
     let raw = body.recipe;
     if (body.character_id) {
@@ -56,6 +57,7 @@ export async function prepare(user: Actor, access: Access, body: any) {
 }
 
 export async function createGeneration(user: Actor, access: Access, body: any, idemKey: string | null, country: string) {
+  body ??= {};
   if (!user.email_verified_at) throw forbidden('EMAIL_NOT_VERIFIED', 'Please verify your email first.');
   if (user.status !== 'active' && user.status !== 'limited') throw forbidden('ACCOUNT_RESTRICTED');
   if (idemKey) {
@@ -77,16 +79,24 @@ export async function createGeneration(user: Actor, access: Access, body: any, i
     throw contentPolicy();
   }
   if (!p.decision.candidates.length) throw new ApiError(503, 'NO_PROVIDER_AVAILABLE', 'No generation provider is available for this combination right now.');
-  const jobId = await tx(async (c) => {
-    const job = await one<{ id: string }>(
-      `INSERT INTO generation_jobs(user_id, character_id, recipe, compiled_prompt, negative_prompt, rating, status, credits_cost, credits_per_image, image_count, safety_report, idempotency_key, region_country)
-       VALUES ($1,$2,$3,$4,$5,$6,'queued',$7,$8,$9,$10,$11,$12) RETURNING id`,
-      [user.id, body.character_id ?? null, JSON.stringify(p.recipe), p.compiled.prompt, p.compiled.negativePrompt, p.recipe.rating, p.price.total, p.price.perImage,
-        p.recipe.output.count, JSON.stringify({ allowed: access.allowed, route_rule: p.decision.rule }), idemKey, country], c);
-    const txn = await hold(c, user.id, p.price.total, job!.id, p.recipe.rating);
-    await q('UPDATE generation_jobs SET hold_txn_id=$2 WHERE id=$1', [job!.id, txn], c);
-    return job!.id;
-  });
+  let jobId: string;
+  try {
+    jobId = await tx(async (c) => {
+      const job = await one<{ id: string }>(
+        `INSERT INTO generation_jobs(user_id, character_id, recipe, compiled_prompt, negative_prompt, rating, status, credits_cost, credits_per_image, image_count, safety_report, idempotency_key, region_country)
+         VALUES ($1,$2,$3,$4,$5,$6,'queued',$7,$8,$9,$10,$11,$12) RETURNING id`,
+        [user.id, body.character_id ?? null, JSON.stringify(p.recipe), p.compiled.prompt, p.compiled.negativePrompt, p.recipe.rating, p.price.total, p.price.perImage,
+          p.recipe.output.count, JSON.stringify({ allowed: access.allowed, route_rule: p.decision.rule }), idemKey, country], c);
+      const txn = await hold(c, user.id, p.price.total, job!.id, p.recipe.rating);
+      await q('UPDATE generation_jobs SET hold_txn_id=$2 WHERE id=$1', [job!.id, txn], c);
+      return job!.id;
+    });
+  } catch (e: any) {
+    // The same request arrived twice at once: the unique key let one through, return that job.
+    const same = idemKey && e.code === '23505' ? await one('SELECT id, status FROM generation_jobs WHERE user_id=$1 AND idempotency_key=$2', [user.id, idemKey]) : null;
+    if (!same) throw e;
+    return { job_id: same.id, status: same.status, idempotent: true };
+  }
   await enqueueGeneration(jobId);
   return { job_id: jobId, status: 'queued', credits: p.price.total };
 }

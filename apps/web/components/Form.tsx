@@ -7,7 +7,7 @@ export function useAction() {
   const [error, setError] = useState('');
   const run = async (fn: () => Promise<any>) => {
     setBusy(true); setError('');
-    try { return await fn(); } catch (e) { setError(e instanceof ApiErr ? `${e.message}${e.details?.issues ? ' — ' + e.details.issues.map((i: any) => `${i.path}: ${i.message}`).join('; ') : ''}` : String(e)); } finally { setBusy(false); }
+    try { return await fn(); } catch (e) { setError(e instanceof ApiErr ? `${e.message}${e.details?.issues ? ' — ' + e.details.issues.map((i: any) => `${i.path}: ${i.message}`).join('; ') : ''}` : 'Could not reach the server. Check your connection and try again. / 连接失败，请重试。'); } finally { setBusy(false); }
   };
   return { busy, error, setError, run };
 }

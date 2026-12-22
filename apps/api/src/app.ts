@@ -61,6 +61,9 @@ export async function buildApp(): Promise<FastifyInstance> {
     if (err instanceof ZodError) return reply.code(400).send({ error: { code: 'VALIDATION', message: 'Invalid request', details: { issues: err.issues.slice(0, 10) } } });
     // Malformed ids (e.g. /images/not-a-uuid) are simply "not found", not server errors.
     if (err.code === '22P02') return reply.code(404).send({ error: { code: 'NOT_FOUND', message: 'Not found' } });
+    // Other values the database cannot read (bad dates, NUL characters, numbers out of range) or references that do not exist.
+    if (/^22/.test(err.code ?? '')) return reply.code(400).send({ error: { code: 'VALIDATION', message: 'Invalid request' } });
+    if (err.code === '23503') return reply.code(400).send({ error: { code: 'UNKNOWN_REFERENCE', message: 'The item this refers to does not exist' } });
     if (err.statusCode === 429) return reply.code(429).send({ error: { code: 'RATE_LIMITED', message: err.message } });
     if (err.statusCode && err.statusCode < 500) return reply.code(err.statusCode).send({ error: { code: err.code ?? 'BAD_REQUEST', message: err.message } });
     req.log.error(err);

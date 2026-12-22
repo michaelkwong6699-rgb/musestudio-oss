@@ -1,13 +1,15 @@
 'use client';
-import { useCallback, useEffect, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { api } from '@/lib/api';
 
 export function useLoad<T = any>(path: string | null, deps: any[] = []) {
   const [data, setData] = useState<T | null>(null);
   const [error, setError] = useState('');
+  const latest = useRef(0);
   const reload = useCallback(async () => {
     if (!path) return;
-    try { setData(await api<T>(path)); setError(''); } catch (e: any) { setError(e.message); if (typeof window !== 'undefined') window.dispatchEvent(new CustomEvent('admin-error', { detail: `${e.message} (${path.split('?')[0]})` })); }
+    const n = ++latest.current; // a slow answer for an earlier filter must not replace the current one
+    try { const r = await api<T>(path); if (n === latest.current) { setData(r); setError(''); } } catch (e: any) { if (n !== latest.current) return; setError(e.message); if (typeof window !== 'undefined') window.dispatchEvent(new CustomEvent('admin-error', { detail: `${e.message} (${path.split('?')[0]})` })); }
   }, [path]);
   useEffect(() => { reload(); }, [reload, ...deps]);
   return { data, error, reload, setData };

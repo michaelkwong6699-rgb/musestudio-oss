@@ -1,7 +1,7 @@
 'use client';
 import Link from 'next/link';
 import { useEffect, useState } from 'react';
-import { api, uid } from '@/lib/api';
+import { api, useChargeOnce } from '@/lib/api';
 import { useI18n } from '@/lib/i18n';
 import { useMe } from '@/lib/me';
 import { ImageCard, Masonry } from '@/components/ImageCard';
@@ -9,24 +9,29 @@ import { ImageCard, Masonry } from '@/components/ImageCard';
 export default function My() {
   const { t } = useI18n();
   const { me } = useMe();
+  const chargeOnce = useChargeOnce();
   const [tab, setTab] = useState<'images' | 'history' | 'characters' | 'favorites'>('images');
   const [images, setImages] = useState<any[]>([]);
   const [jobs, setJobs] = useState<any[]>([]);
   const [chars, setChars] = useState<any[]>([]);
   const [favs, setFavs] = useState<any[]>([]);
+  const [error, setError] = useState('');
   const load = () => {
-    api('/images/mine').then((r) => setImages(r.items)); api('/generations').then((r) => setJobs(r.items));
-    api('/characters').then((r) => setChars(r.items)); api('/favorites').then((r) => setFavs(r.items));
+    const failed = (e: Error) => setError(e.message);
+    setError('');
+    api('/images/mine').then((r) => setImages(r.items)).catch(failed); api('/generations').then((r) => setJobs(r.items)).catch(failed);
+    api('/characters').then((r) => setChars(r.items)).catch(failed); api('/favorites').then((r) => setFavs(r.items)).catch(failed);
   };
   useEffect(() => { if (me) load(); }, [me?.id]);
   if (!me) return <Link href="/login" className="text-accent">{t('nav.login')}</Link>;
-  const vary = async (id: string) => { await api(`/images/${id}/variations`, { body: {}, idem: uid() }); setTab('history'); setTimeout(load, 1500); };
-  const del = async (id: string) => { if (confirm('Delete this image?')) { await api(`/images/${id}`, { method: 'DELETE' }); load(); } };
-  const delChar = async (id: string) => { if (confirm('Delete character?')) { await api(`/characters/${id}`, { method: 'DELETE' }); load(); } };
+  const vary = async (id: string) => { try { await chargeOnce(`/images/${id}/variations`, {}); setTab('history'); setTimeout(load, 1500); } catch (e: any) { setError(e.message); } };
+  const del = async (id: string) => { if (confirm('Delete this image?')) { await api(`/images/${id}`, { method: 'DELETE' }).then(load, (e) => setError(e.message)); } };
+  const delChar = async (id: string) => { if (confirm('Delete character?')) { await api(`/characters/${id}`, { method: 'DELETE' }).then(load, (e) => setError(e.message)); } };
   const tabs = [['images', 'Images'], ['history', 'History'], ['characters', t('studio.characters')], ['favorites', t('img.fav')]] as const;
   return (
     <div className="space-y-5">
       <div className="flex gap-1">{tabs.map(([k, l]) => <button key={k} onClick={() => setTab(k)} className={`chip ${tab === k ? 'chip-on' : ''}`}>{l}</button>)}</div>
+      {error && <p className="text-sm text-rose-300">{error}</p>}
       {tab === 'images' && <Masonry>{images.map((i) => (
         <div key={i.id} className="space-y-1">
           <ImageCard img={i} warning={me.region.warning_label} />

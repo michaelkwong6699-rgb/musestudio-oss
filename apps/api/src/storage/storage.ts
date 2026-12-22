@@ -16,6 +16,12 @@ export interface Storage {
   signedUrl(bucket: Bucket, key: string, ttlSec?: number): Promise<string>;
 }
 
+/**
+ * Start of the current half-lifetime. Links made in the same window are identical, so a browser can reuse
+ * a picture it already has; every link still works for at least half the lifetime and never for longer than it.
+ */
+const windowStart = (ttl: number) => { const step = Math.max(1, Math.floor(ttl / 2)); return Math.floor(Date.now() / 1000 / step) * step; };
+
 class LocalStorage implements Storage {
   root = path.resolve(config.STORAGE_LOCAL_DIR);
   private p(b: Bucket, k: string) {
@@ -29,7 +35,7 @@ class LocalStorage implements Storage {
   async move(a: Bucket, b: Bucket, k: string) { const buf = await this.get(a, k); await this.put(b, k, buf); await this.del(a, k); }
   async signedUrl(b: Bucket, k: string, ttl = config.SIGNED_URL_TTL_SEC) {
     if (b !== 'main') throw new Error('quarantine objects are never served by URL');
-    const exp = Math.floor(Date.now() / 1000) + ttl;
+    const exp = windowStart(ttl) + ttl;
     const sig = hmacHex('sha256', config.SESSION_SECRET, `${k}:${exp}`);
     return `${config.API_PUBLIC_URL}/files/${encodeURIComponent(k)}?exp=${exp}&sig=${sig}`;
   }
@@ -58,7 +64,7 @@ class S3Storage implements Storage {
   }
   async signedUrl(b: Bucket, k: string, ttl = config.SIGNED_URL_TTL_SEC) {
     if (b !== 'main') throw new Error('quarantine objects are never served by URL');
-    return getSignedUrl(this.client, new GetObjectCommand({ Bucket: this.bucket(b), Key: k }), { expiresIn: ttl });
+    return getSignedUrl(this.client, new GetObjectCommand({ Bucket: this.bucket(b), Key: k }), { expiresIn: ttl, signingDate: new Date(windowStart(ttl) * 1000) });
   }
 }
 

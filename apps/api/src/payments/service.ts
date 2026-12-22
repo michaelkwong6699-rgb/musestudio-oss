@@ -5,12 +5,14 @@ import { audit } from '../lib/audit.js';
 import { sendMail } from '../lib/mailer.js';
 import { np, verifyIpn } from './nowpayments.js';
 import { topup, clawback } from '../domain/ledger.js';
+import { redis } from '../lib/redis.js';
 
 const LOCAL_FROM_NP: Record<string, string> = {
   waiting: 'pending', confirming: 'pending', confirmed: 'pending', sending: 'pending',
   partially_paid: 'partial', finished: 'paid', failed: 'failed', expired: 'expired', refunded: 'refunded',
 };
-const RANK: Record<string, number> = { created: 0, pending: 1, partial: 2, review: 2, paid: 3, failed: 3, expired: 3, refunded: 4 };
+const RANK: Record<string, number> = { created: 0, pending: 1, partial: 2, paid: 3, failed: 3, expired: 3, refunded: 4 };
+const CREDITED = new Set(['paid', 'review', 'refunded']);
 
 export async function listCurrencies() {
   const coins = new Set(await np.merchantCoins().catch(() => [] as string[]));
@@ -39,8 +41,10 @@ export async function createOrder(userId: string, body: { package_id: string; pa
     if (min && Number(pkg.price_usd) < min) throw badRequest('BELOW_MINIMUM', `Minimum for this network is about $${min.toFixed(2)}`);
   }
   const order = await one(`INSERT INTO payment_orders(user_id, package_id, credits_planned, price_amount, pay_currency, mode, idempotency_key, expires_at)
-     VALUES ($1,$2,$3,$4,$5,$6,$7, now() + interval '1 hour') RETURNING *`,
+     VALUES ($1,$2,$3,$4,$5,$6,$7, now() + interval '1 hour') ON CONFLICT (user_id, idempotency_key) DO NOTHING RETURNING *`,
     [userId, pkg.id, Number(pkg.credits) + Number(pkg.bonus), pkg.price_usd, body.pay_currency ?? null, mode, idemKey]);
+  // The same request arrived twice at once and the other one was first: wait for its payment page and return that order.
+  if (!order) return waitForOrder(userId, idemKey!);
   const ipn = config.NOWPAYMENTS_IPN_CALLBACK_URL ?? `${config.API_PUBLIC_URL}/webhooks/nowpayments`;
   const desc = `${pkg.name} – ${Number(pkg.credits) + Number(pkg.bonus)} credits`;
   try {
@@ -61,19 +65,40 @@ export async function createOrder(userId: string, body: { package_id: string; pa
   }
 }
 
+async function waitForOrder(userId: string, idemKey: string) {
+  for (let i = 0; ; i++) {
+    const o = await one('SELECT * FROM payment_orders WHERE user_id=$1 AND idempotency_key=$2', [userId, idemKey]);
+    if (o?.status !== 'created' || i >= 50) return o;
+    await new Promise((r) => setTimeout(r, 200));
+  }
+}
+
 /** IPN entrypoint (dev guide §7.3). Always log first, verify, then process idempotently. */
 export async function handleIpn(rawBody: string, signature: string | undefined, source = 'ipn') {
-  const { ok, payload } = verifyIpn(rawBody, signature);
+  const { ok, payload: parsed } = verifyIpn(rawBody, signature);
+  // Anyone can post here, so an unverified body is stored only in part.
+  const payload = ok || rawBody.length <= 2000 ? parsed : { raw: rawBody.slice(0, 2000) };
   const ev = await one<{ id: number }>('INSERT INTO payment_events(order_id, source, payload, signature_ok, np_status, np_payment_id) VALUES ($1,$2,$3,$4,$5,$6) RETURNING id',
     [isUuid(payload?.order_id) ? payload.order_id : null, source, JSON.stringify(payload), ok, payload?.payment_status ?? null, payload?.payment_id ? String(payload.payment_id) : null]);
   if (!ok) {
     console.warn('[ipn] signature verification FAILED', ev?.id);
-    await sendMail(config.SAFETY_ALERT_EMAIL, '[ALERT] NOWPayments IPN signature failure', `payment_events.id=${ev?.id}`);
+    // At most one mail per 10 minutes; otherwise forged requests could flood the safety inbox.
+    if ((await redis.set('alert:ipn-signature', '1', 'EX', 600, 'NX')) === 'OK') {
+      await sendMail(config.SAFETY_ALERT_EMAIL, '[ALERT] NOWPayments IPN signature failure', `payment_events.id=${ev?.id}`);
+    }
     return { status: 401 as const };
   }
-  const note = await applyNpState(payload, source).catch((e) => `error: ${(e as Error).message}`);
-  await q('UPDATE payment_events SET processed=true, process_note=$2 WHERE id=$1', [ev!.id, note]);
-  return { status: 200 as const, note };
+  try {
+    const note = await applyNpState(payload, source);
+    await q('UPDATE payment_events SET processed=true, process_note=$2 WHERE id=$1', [ev!.id, note]);
+    return { status: 200 as const, note };
+  } catch (e) {
+    // Not a 200: NOWPayments must send this notice again, or a paid order would never be credited.
+    const note = `error: ${(e as Error).message}`;
+    console.error('[ipn] processing failed', ev!.id, note);
+    await q('UPDATE payment_events SET process_note=$2 WHERE id=$1', [ev!.id, note]);
+    return { status: 500 as const, note };
+  }
 }
 
 const isUuid = (s: unknown) => typeof s === 'string' && /^[0-9a-f-]{36}$/i.test(s);
@@ -94,9 +119,15 @@ export async function applyNpState(p: any, source: string): Promise<string> {
   return tx(async (c) => {
     const o = await one('SELECT * FROM payment_orders WHERE id=$1 FOR UPDATE', [p.order_id], c);
     if (!o) return 'ignored: order not found';
-    if (o.np_payment_id && p.payment_id && String(o.np_payment_id) !== String(p.payment_id)) {
-      // invoice mode may create several payment attempts; accept the first that progresses, flag others
-      if (RANK[o.status] >= 3) return 'ignored: other payment on settled order';
+    // An invoice may see several payment attempts. Once one is credited, another only matters if it brought money too.
+    const money = target === 'paid' || target === 'partial';
+    const credited = CREDITED.has(o.status);
+    if (credited && o.np_payment_id && p.payment_id && String(o.np_payment_id) !== String(p.payment_id)) {
+      if (money) {
+        await audit(null, 'payments.extra_payment', `order:${o.id}`, { payment: String(p.payment_id), np_status: npStatus, actually_paid: remote.actually_paid }, undefined, c);
+        void sendMail(config.SAFETY_ALERT_EMAIL, '[ALERT] Order paid again', `Order ${o.id} is already ${o.status}; payment ${p.payment_id} also arrived (${npStatus}). Refund it or credit it by hand.`);
+      }
+      return 'ignored: other payment on settled order';
     }
     if (o.pay_currency && remote.pay_currency && String(remote.pay_currency).toLowerCase() !== o.pay_currency) return 'rejected: pay_currency mismatch';
     if (remote.price_amount && Math.abs(Number(remote.price_amount) - Number(o.price_amount)) > 0.009) return 'rejected: price mismatch';
@@ -113,9 +144,11 @@ export async function applyNpState(p: any, source: string): Promise<string> {
     await q('UPDATE payment_orders SET np_payment_id=$2, np_status=$3, pay_currency=$4, pay_amount=$5, actually_paid=$6, pay_address=$7 WHERE id=$1',
       [o.id, fields.np_payment_id, fields.np_status, fields.pay_currency, fields.pay_amount, fields.actually_paid, fields.pay_address], c);
 
-    // State only moves forward (except partial→paid and paid→refunded which are forward in RANK).
-    if (RANK[target] < RANK[o.status] || (RANK[target] === RANK[o.status] && target === o.status)) return `noop: ${o.status} → ${target}`;
-    if (o.status === 'refunded') return 'noop: already refunded';
+    // State only moves forward. A credited order can only be refunded; an expired or failed one still accepts money.
+    const forward = credited ? target === 'refunded' && o.status !== 'refunded'
+      : o.status === 'expired' || o.status === 'failed' ? money || target === 'refunded'
+      : RANK[target] > RANK[o.status];
+    if (!forward) return `noop: ${o.status} → ${target}`;
 
     const ratio = Number(fields.pay_amount) > 0 ? Number(fields.actually_paid ?? 0) / Number(fields.pay_amount) : 1;
     if (target === 'paid') {
@@ -181,7 +214,10 @@ export async function syncStalePayments() {
 export async function syncOne(orderId: string) {
   const o = await one('SELECT id, np_payment_id FROM payment_orders WHERE id=$1', [orderId]);
   if (!o?.np_payment_id) throw badRequest('NO_PAYMENT_ID', 'Order has no NOWPayments payment yet');
-  const remote = await np.getPayment(o.np_payment_id);
+  const remote = await np.getPayment(o.np_payment_id).catch((e) => {
+    console.warn('[payments.sync]', orderId, (e as Error).message);
+    throw new ApiError(502, 'PAYMENT_PROVIDER_ERROR', 'NOWPayments did not return this payment. Try again later.');
+  });
   await q('INSERT INTO payment_events(order_id, source, payload, signature_ok, np_status, np_payment_id) VALUES ($1,$2,$3,true,$4,$5)', [o.id, 'manual', JSON.stringify(remote), remote.payment_status, o.np_payment_id]);
   return { remote, note: await applyNpState({ ...remote, order_id: o.id }, 'poll') };
 }

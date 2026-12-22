@@ -6,6 +6,7 @@ import { imageUrls } from '../domain/imagePipeline.js';
 import { storage, verifyLocalSignature } from '../storage/storage.js';
 import { badRequest, notFound, forbidden } from '../lib/errors.js';
 import { config } from '../lib/config.js';
+import { flag } from '../lib/flag.js';
 
 export async function serializeImage(img: any, forceCensor: boolean, extra: Record<string, unknown> = {}) {
   return {
@@ -22,7 +23,7 @@ export async function catalogRoutes(app: FastifyInstance) {
     const f = z.object({
       ethnicity: z.string().optional(), outfit: z.string().optional(), pose: z.string().optional(), view: z.string().optional(),
       style: z.string().optional(), scene: z.string().optional(), rating: z.enum(['sfw', 'suggestive', 'nsfw']).optional(),
-      featured: z.coerce.boolean().optional(), cursor: z.string().optional(), limit: z.coerce.number().min(1).max(60).default(24),
+      featured: flag.optional(), cursor: z.string().optional(), limit: z.coerce.number().min(1).max(60).default(24),
     }).parse(req.query);
     // Server always clips ratings to what the viewer is allowed to see (dev guide §4.2).
     const ratings = f.rating ? a.allowed.filter((r) => r === f.rating) : a.allowed;
@@ -70,7 +71,7 @@ export async function catalogRoutes(app: FastifyInstance) {
   app.get('/favorites', async (req) => {
     const u = requireUser(req);
     const a = await access(req);
-    const rows = await q("SELECT i.* FROM favorites f JOIN images i ON i.id=f.image_id WHERE f.user_id=$1 AND i.status='visible' AND i.rating = ANY($2) ORDER BY f.created_at DESC LIMIT 200", [u.id, a.allowed]);
+    const rows = await q("SELECT i.* FROM favorites f JOIN images i ON i.id=f.image_id WHERE f.user_id=$1 AND i.status='visible' AND (i.visibility IN ('gallery','public') OR i.user_id=$1) AND i.rating = ANY($2) ORDER BY f.created_at DESC LIMIT 200", [u.id, a.allowed]);
     return { items: await Promise.all(rows.map((r) => serializeImage(r, a.policy.force_censor))) };
   });
   app.post('/favorites', async (req) => {
@@ -90,7 +91,8 @@ export async function catalogRoutes(app: FastifyInstance) {
   /** Local storage driver: serves only HMAC-signed, expiring URLs (NSFW never cached publicly). */
   app.get('/files/*', async (req, reply) => {
     if (config.STORAGE_DRIVER !== 'local') throw notFound();
-    const key = decodeURIComponent((req.params as any)['*']);
+    let key: string;
+    try { key = decodeURIComponent((req.params as any)['*']); } catch { throw forbidden('BAD_SIGNATURE', 'Link expired'); }
     const { exp, sig } = req.query as any;
     if (!exp || !sig || !verifyLocalSignature(key, exp, sig)) throw forbidden('BAD_SIGNATURE', 'Link expired');
     if (key.includes('..')) throw badRequest('BAD_KEY');

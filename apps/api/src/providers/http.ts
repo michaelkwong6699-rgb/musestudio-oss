@@ -8,9 +8,14 @@ export async function fetchJson(url: string, init: RequestInit & { timeoutMs?: n
   return { status: res.status, ok: res.ok, body };
 }
 
-/** Map an HTTP failure to our result codes. 400-class content refusals are NOT retryable and must not fail over. */
+const NOT_ABOUT_CONTENT = new Set([401, 402, 404, 408, 429]);
+/**
+ * Map an HTTP failure to our result codes. 400-class content refusals are NOT retryable and must not fail over.
+ * Outages, bad keys and rate limits are never refusals, whatever words the error page contains: a refusal
+ * raises the user's risk score.
+ */
 export function httpFailure(status: number, body: any, contentRefusal: (b: any) => boolean): GenerateResult {
-  if (contentRefusal(body)) return { status: 'rejected_by_provider', error: { code: 'PROVIDER_CONTENT_REFUSAL', message: JSON.stringify(body).slice(0, 300), retryable: false } };
+  if (status >= 400 && status < 500 && !NOT_ABOUT_CONTENT.has(status) && contentRefusal(body)) return { status: 'rejected_by_provider', error: { code: 'PROVIDER_CONTENT_REFUSAL', message: JSON.stringify(body).slice(0, 300), retryable: false } };
   const retryable = status === 429 || status >= 500 || status === 408;
   return { status: 'failed', error: { code: `HTTP_${status}`, message: JSON.stringify(body).slice(0, 300), retryable } };
 }

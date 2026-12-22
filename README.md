@@ -52,6 +52,7 @@ Everything external runs in **mock mode**: the mock provider draws placeholder f
 ### Tests
 ```bash
 npm test                 # unit tests only (fast)
+TEST_DATABASE_URL=postgres://… REDIS_URL=redis://…/9 npm test   # also money, job and permission rules; use an EMPTY throw-away database
 scripts/test-all.sh      # everything, on a FRESH database (drops and re-seeds DATABASE_URL!)
 ```
 `test-all.sh` runs typecheck, unit tests, then starts API + worker + web and runs:

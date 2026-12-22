@@ -10,5 +10,8 @@
     "migrate": "npm -w apps/api run migrate",
     "seed": "npm -w apps/api run seed",
     "test": "npm -w apps/api test"
+  },
+  "overrides": {
+    "next": { "postcss": "^8.5.34" }
   }
 }

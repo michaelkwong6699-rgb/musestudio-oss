@@ -18,7 +18,7 @@ export const falProvider: AdapterFactory = (cfg) => ({
         }),
         timeoutMs: req.timeoutMs,
       });
-      if (!r.ok) return httpFailure(r.status, r.body, (b) => /nsfw|safety|content/i.test(JSON.stringify(b)));
+      if (!r.ok) return httpFailure(r.status, r.body, (b) => /nsfw|safety|content[_ -]?(policy|moderation|filter|violation)/i.test(JSON.stringify(b)));
       if ((r.body.has_nsfw_concepts ?? []).some(Boolean) && !cfg.capabilities.allowsNsfw) {
         return { status: 'rejected_by_provider', error: { code: 'PROVIDER_CONTENT_REFUSAL', message: 'nsfw flagged', retryable: false } };
       }

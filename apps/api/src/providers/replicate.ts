@@ -42,7 +42,9 @@ export const replicateProvider: AdapterFactory = (cfg) => {
         const deadline = Date.now() + req.timeoutMs;
         while (res.status === 'pending' && Date.now() < deadline) {
           await new Promise((s) => setTimeout(s, 2000));
-          res = await self.poll(res.providerJobRef!);
+          const next: GenerateResult = await self.poll(res.providerJobRef!).catch(timeoutResult);
+          // A failed status request says nothing about the prediction itself: keep waiting for it.
+          if (next.providerJobRef || !next.error?.retryable) res = next;
         }
         return res.status === 'pending' ? { ...res, status: 'failed', error: { code: 'TIMEOUT', message: 'timed out', retryable: true } } : res;
       } catch (e) { return timeoutResult(e); }

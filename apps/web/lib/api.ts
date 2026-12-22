@@ -1,4 +1,6 @@
 'use client';
+import { useRef } from 'react';
+
 export class ApiErr extends Error {
   constructor(public status: number, public code: string, message: string, public details?: any) { super(message); }
 }
@@ -21,6 +23,26 @@ export async function api<T = any>(path: string, opts: { method?: string; body?:
     throw new ApiErr(res.status, e.code ?? 'ERROR', e.message ?? res.statusText, e.details);
   }
   return data as T;
+}
+
+/**
+ * Send a request that costs money or credits. While the answer to an earlier try is unknown (connection lost,
+ * server error) the same key is sent again for the same content, so pressing the button twice cannot charge twice.
+ */
+export function useChargeOnce() {
+  const last = useRef({ content: '', key: '' });
+  return async <T = any>(path: string, body: any): Promise<T> => {
+    const content = path + JSON.stringify(body);
+    if (last.current.content !== content) last.current = { content, key: uid() };
+    try {
+      const r = await api<T>(path, { body, idem: last.current.key });
+      last.current.content = '';
+      return r;
+    } catch (e) {
+      if (e instanceof ApiErr && e.status < 500) last.current.content = '';
+      throw e;
+    }
+  };
 }
 
 export const uid = () => (crypto as any).randomUUID?.() ?? Math.random().toString(36).slice(2);

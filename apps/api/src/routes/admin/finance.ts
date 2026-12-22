@@ -6,12 +6,13 @@ import { audit } from '../../lib/audit.js';
 import { clientIp } from '../../http/context.js';
 import { syncOne } from '../../payments/service.js';
 import { notFound } from '../../lib/errors.js';
+import { flag } from '../../lib/flag.js';
 import { np } from '../../payments/nowpayments.js';
 
 export async function adminFinance(app: FastifyInstance) {
   app.get('/admin/orders', async (req) => {
     staff(req, 'orders');
-    const f = z.object({ status: z.string().optional(), q: z.string().optional(), currency: z.string().optional(), page: z.coerce.number().default(1) }).parse(req.query);
+    const f = z.object({ status: z.string().optional(), q: z.string().optional(), currency: z.string().optional(), page: z.coerce.number().int().min(1).max(100_000).default(1) }).parse(req.query);
     const params: unknown[] = [];
     const where = ['TRUE'];
     const add = (sql: string, v: unknown) => { params.push(v); where.push(sql.replaceAll('$?', `$${params.length}`)); };
@@ -42,7 +43,7 @@ export async function adminFinance(app: FastifyInstance) {
   });
   app.get('/admin/payment-events', async (req) => {
     staff(req, 'orders');
-    const { bad } = z.object({ bad: z.coerce.boolean().optional() }).parse(req.query);
+    const { bad } = z.object({ bad: flag.optional() }).parse(req.query);
     return { items: await q(`SELECT id, order_id, source, np_status, signature_ok, processed, process_note, received_at FROM payment_events ${bad ? 'WHERE NOT signature_ok' : ''} ORDER BY id DESC LIMIT 200`) };
   });
 

@@ -27,6 +27,7 @@ export function matchTerms(text: string, terms: Term[]): { term: string; categor
       // but never glues ordinary words together (see joinFragments).
       hit = n.spaced.includes(nt.spaced) || n.joined.includes(nt.spaced) || n.joined.includes(nt.compact);
     }
+    if (t.match_mode !== 'regex') hit ||= n.glued.has(nt.compact);
     if (hit) hits.push({ term: t.term, category: t.category });
   }
   return hits;

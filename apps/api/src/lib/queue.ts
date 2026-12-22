@@ -11,6 +11,25 @@ export async function enqueueGeneration(jobId: string) {
 }
 
 export const jobChannel = (id: string) => `gen:${id}`;
+/** One Redis connection serves every open progress stream; each viewer only adds a listener. */
+let sub: ReturnType<typeof newRedis> | null = null;
+const listeners = new Map<string, Set<(msg: string) => void>>();
+export async function onJobEvent(id: string, fn: (msg: string) => void): Promise<() => void> {
+  if (!sub) {
+    sub = newRedis();
+    sub.on('message', (ch, msg) => { for (const l of [...(listeners.get(ch) ?? [])]) l(msg); });
+  }
+  const ch = jobChannel(id);
+  const set = listeners.get(ch) ?? new Set();
+  listeners.set(ch, set.add(fn));
+  const off = () => {
+    if (!set.delete(fn) || set.size || listeners.get(ch) !== set) return;
+    listeners.delete(ch);
+    sub!.unsubscribe(ch).catch(() => {});
+  };
+  try { await sub.subscribe(ch); } catch (e) { off(); throw e; }
+  return off;
+}
 export async function publishJobEvent(id: string, payload: unknown) {
   await redis.publish(jobChannel(id), JSON.stringify(payload));
 }

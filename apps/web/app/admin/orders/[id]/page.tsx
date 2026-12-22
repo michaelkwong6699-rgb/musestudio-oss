@@ -1,7 +1,7 @@
 'use client';
 import Link from 'next/link';
 import { useParams } from 'next/navigation';
-import { useState } from 'react';
+import { Fragment, useState } from 'react';
 import { api } from '@/lib/api';
 import { PageTitle, Panel, Pill, coin, fmt, useLoad, usd } from '@/components/admin/kit';
 
@@ -18,7 +18,7 @@ export default function Order() {
       {msg && <p className="rounded-lg bg-panel2 px-3 py-2 text-sm">{msg}</p>}
       <div className="grid gap-4 lg:grid-cols-2">
         <Panel title="订单信息"><dl className="grid grid-cols-[9rem_1fr] gap-y-1 text-sm">
-          {[['用户', <Link key="u" className="text-accent" href={`/admin/users/${o.user_id}`}>{o.user_email}</Link>], ['金额', usd(o.price_amount)], ['支付币种', o.pay_currency], ['应付 / 实付', `${coin(o.pay_amount)} / ${coin(o.actually_paid)}`], ['NP invoice', o.np_invoice_id ?? '—'], ['NP payment', o.np_payment_id ?? '—'], ['NP 状态', o.np_status ?? '—'], ['已发积分', o.credits_granted], ['创建', fmt(o.created_at)], ['到账', fmt(o.paid_at)]].map(([k, v]) => <><dt key={`k${k}`} className="text-muted">{k}</dt><dd key={`v${k}`} className="break-all">{v as any}</dd></>)}
+          {[['用户', <Link key="u" className="text-accent" href={`/admin/users/${o.user_id}`}>{o.user_email}</Link>], ['金额', usd(o.price_amount)], ['支付币种', o.pay_currency], ['应付 / 实付', `${coin(o.pay_amount)} / ${coin(o.actually_paid)}`], ['NP invoice', o.np_invoice_id ?? '—'], ['NP payment', o.np_payment_id ?? '—'], ['NP 状态', o.np_status ?? '—'], ['已发积分', o.credits_granted], ['创建', fmt(o.created_at)], ['到账', fmt(o.paid_at)]].map(([k, v]) => <Fragment key={String(k)}><dt className="text-muted">{k}</dt><dd className="break-all">{v as any}</dd></Fragment>)}
         </dl></Panel>
         <Panel title="账本流水">{d.ledger.length ? <table className="data"><tbody>{d.ledger.map((t: any) => <tr key={t.id}><td>{t.type}</td><td>{t.memo}</td><td className="text-xs">{fmt(t.created_at)}</td></tr>)}</tbody></table> : <p className="text-muted">尚未入账</p>}</Panel>
       </div>

@@ -4,8 +4,10 @@ import { one, q, tx, pool } from './lib/db.js';
 import { newRedis } from './lib/redis.js';
 import { GEN_QUEUE, MAINT_QUEUE, maintQueue, publishJobEvent } from './lib/queue.js';
 import { route } from './providers/router.js';
+import { download } from './providers/http.js';
 import { instantiate } from './providers/registry.js';
 import { processOutput } from './domain/imagePipeline.js';
+import { quarantineImages } from './storage/quarantine.js';
 import { settle, expireLots, reconcile } from './domain/ledger.js';
 import { recordEvent, applyRisk } from './safety/gates.js';
 import { RESOLUTIONS } from './domain/taxonomy.js';
@@ -30,6 +32,11 @@ async function finalize(jobId: string, status: string, charged: number, error?: 
 export async function runGeneration(jobId: string, attempt: number, maxAttempts: number) {
   const job = await one('SELECT * FROM generation_jobs WHERE id=$1', [jobId]);
   if (!job || !['queued', 'running'].includes(job.status)) return;
+  const owner = await one("SELECT status FROM users WHERE id=$1", [job.user_id]);
+  if (!['active', 'limited'].includes(owner?.status)) return finalize(jobId, 'failed', 0, 'ACCOUNT_RESTRICTED');
+  // A worker that died after storing pictures but before settling: charge for those instead of generating them again.
+  const delivered = await one<{ n: number }>("SELECT COUNT(*)::int n FROM images WHERE job_id=$1 AND status <> 'quarantined'", [jobId]);
+  if (delivered?.n) return finalize(jobId, delivered.n >= job.image_count ? 'succeeded' : 'partial', Math.min(delivered.n, job.image_count) * job.credits_per_image, undefined, { recovered: delivered.n });
   await q("UPDATE generation_jobs SET status='running', started_at=COALESCE(started_at, now()), attempts=attempts+1 WHERE id=$1", [jobId]);
   await publishJobEvent(jobId, { status: 'running' });
   const recipe = job.recipe;
@@ -43,6 +50,7 @@ export async function runGeneration(jobId: string, attempt: number, maxAttempts:
     if (up) poseSkeleton = await storage.get('main', up.storage_key).catch(() => undefined);
   }
   const errors: unknown[] = [];
+  let retryable = true;
   for (const row of decision.candidates) {
     const provider = instantiate(row);
     await q('UPDATE generation_jobs SET provider_key=$2 WHERE id=$1', [jobId, row.key]);
@@ -59,23 +67,32 @@ export async function runGeneration(jobId: string, attempt: number, maxAttempts:
     }
     if (res.status !== 'succeeded' || !res.images?.length) {
       errors.push({ provider: row.key, error: res.error });
-      if (res.error && !res.error.retryable) break;
+      if (res.error && !res.error.retryable) { retryable = false; break; }
       continue;
     }
     const allowed = job.safety_report?.allowed ?? ['sfw'];
     let passed = 0;
     const blocked: string[] = [];
+    let broken = 0;
     for (const im of res.images.slice(0, job.image_count)) {
-      const bytes = im.bytes ?? (im.url ? Buffer.from(await (await fetch(im.url)).arrayBuffer()) : null);
-      if (!bytes) continue;
-      const out = await processOutput(bytes, im.mime, { userId: job.user_id, jobId, requested: job.rating, allowed, provider: row.key, recipe: { ...recipe, output: { ...recipe.output, seed: im.seed ?? recipe.output.seed } } });
-      if (out.passed) passed++; else blocked.push(out.category!);
+      try {
+        const bytes = im.bytes ?? (im.url ? (await download(im.url)).bytes : null);
+        if (!bytes) { broken++; continue; }
+        const out = await processOutput(bytes, im.mime, { userId: job.user_id, jobId, requested: job.rating, allowed, provider: row.key, recipe: { ...recipe, output: { ...recipe.output, seed: im.seed ?? recipe.output.seed } } });
+        if (out.passed) passed++; else blocked.push(out.category!);
+      } catch (e) {
+        // One unusable picture must not cost the user the others.
+        broken++;
+        console.error('[worker] picture could not be processed', jobId, (e as Error).message);
+      }
     }
+    // The account is frozen by then, but pictures later in the same job were stored after that: isolate them too.
+    if (blocked.includes('csam_suspect')) await tx((c) => quarantineImages(c, "job_id=$1", [jobId]));
     const charged = passed * job.credits_per_image;
-    const status = passed === job.image_count ? 'succeeded' : passed > 0 ? 'partial' : 'blocked_output';
-    return finalize(jobId, status, charged, blocked.length ? `BLOCKED:${blocked.join(',')}` : undefined, { provider: row.key, passed, blocked: blocked.length });
+    const status = passed === job.image_count ? 'succeeded' : passed > 0 ? 'partial' : blocked.length ? 'blocked_output' : 'failed';
+    return finalize(jobId, status, charged, blocked.length ? `BLOCKED:${blocked.join(',')}` : broken ? 'UNUSABLE_OUTPUT' : undefined, { provider: row.key, passed, blocked: blocked.length, broken });
   }
-  if (attempt + 1 < maxAttempts) {
+  if (retryable && attempt + 1 < maxAttempts) {
     await q("UPDATE generation_jobs SET status='queued', error=$2 WHERE id=$1", [jobId, JSON.stringify(errors).slice(0, 1000)]);
     throw new Error('all providers failed (retryable)');
   }
@@ -98,7 +115,11 @@ export function startWorkers() {
   const maint = new Worker(MAINT_QUEUE, async (j) => {
     switch (j.name) {
       case 'payments.sync': return syncStalePayments();
-      case 'credits.expire': return tx((c) => expireLots(c));
+      case 'credits.expire': {
+        await q('DELETE FROM sessions WHERE expires_at < now()');
+        await q("DELETE FROM email_tokens WHERE expires_at < now() - interval '1 day'");
+        return tx((c) => expireLots(c));
+      }
       case 'ledger.reconcile': {
         const diffs = await reconcile();
         if (diffs.length) await sendMail(config.SAFETY_ALERT_EMAIL, '[ALERT] Ledger reconciliation mismatch', JSON.stringify(diffs, null, 2));
@@ -133,8 +154,16 @@ export async function scheduleMaintenance() {
 }
 
 if (process.argv[1]?.match(/worker\.(ts|js)$/)) {
-  startWorkers();
+  const workers = startWorkers();
   scheduleMaintenance().then(() => console.log('[worker] started'));
-  const stop = async () => { await pool.end(); process.exit(0); };
+  // Finish the pictures in progress before leaving; a second signal leaves at once.
+  let stopping = false;
+  const stop = async () => {
+    if (stopping) process.exit(1);
+    stopping = true;
+    await Promise.all(workers.map((w) => w.close()));
+    await pool.end();
+    process.exit(0);
+  };
   process.on('SIGTERM', stop); process.on('SIGINT', stop);
 }

@@ -20,7 +20,11 @@ export const geminiProvider: AdapterFactory = (cfg) => {
             body: JSON.stringify({ contents: [{ parts: [{ text: `${req.prompt}. Aspect ${req.width}x${req.height}. Avoid: ${req.negativePrompt ?? ''}` }] }], generationConfig: { responseModalities: ['IMAGE'] } }),
             timeoutMs: req.timeoutMs,
           });
-          if (!r.ok) return httpFailure(r.status, r.body, (b) => /SAFETY|PROHIBITED|blocked/i.test(JSON.stringify(b)));
+          if (!r.ok) {
+            const f = httpFailure(r.status, r.body, (b) => /SAFETY|PROHIBITED|blocked/i.test(JSON.stringify(b)));
+            if (f.status === 'failed' && images.length) break; // keep (and charge for) what was already made
+            return f;
+          }
           const cand = r.body.candidates?.[0];
           if (r.body.promptFeedback?.blockReason || /SAFETY|PROHIBITED/.test(cand?.finishReason ?? '')) {
             return { status: 'rejected_by_provider', error: { code: 'PROVIDER_CONTENT_REFUSAL', message: cand?.finishReason ?? 'blocked', retryable: false } };
@@ -28,7 +32,7 @@ export const geminiProvider: AdapterFactory = (cfg) => {
           for (const p of cand?.content?.parts ?? []) if (p.inlineData) images.push({ bytes: Buffer.from(p.inlineData.data, 'base64'), mime: p.inlineData.mimeType });
         }
         return images.length ? { status: 'succeeded', images } : { status: 'failed', error: { code: 'NO_IMAGE', message: 'no image returned', retryable: true } };
-      } catch (e) { return timeoutResult(e); }
+      } catch (e) { return images.length ? { status: 'succeeded', images } : timeoutResult(e); }
     },
   };
 };

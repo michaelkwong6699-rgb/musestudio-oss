@@ -9,9 +9,11 @@ import { config } from '../lib/config.js';
  * Rejected uploads are not stored.
  */
 export async function checkPoseUpload(buf: Buffer) {
-  let img;
-  try { img = sharp(buf, { limitInputPixels: 4096 * 4096 }); await img.metadata(); } catch { return { ok: false as const, reason: 'unreadable' }; }
-  const { data, info } = await sharp(buf).resize(256, 256, { fit: 'inside' }).removeAlpha().raw().toBuffer({ resolveWithObject: true });
+  const open = () => sharp(buf, { limitInputPixels: 4096 * 4096 });
+  // A header can be fine while the pixels are not, so decode everything before trusting the file.
+  const pixels = await open().resize(256, 256, { fit: 'inside' }).removeAlpha().raw().toBuffer({ resolveWithObject: true }).catch(() => null);
+  if (!pixels) return { ok: false as const, reason: 'unreadable' };
+  const { data, info } = pixels;
   let flat = 0, total = 0;
   const tones = new Set<number>();
   for (let i = 0; i < data.length; i += info.channels) {
@@ -26,7 +28,8 @@ export async function checkPoseUpload(buf: Buffer) {
   const report: Record<string, unknown> = { flatRatio: Number(flatRatio.toFixed(3)), tones: tones.size };
   // Skeleton diagrams may use a handful of coloured limbs; photos have thousands of tones and few flat pixels.
   if (flatRatio < 0.8 || tones.size > 400) return { ok: false as const, reason: 'not_line_art', report };
-  const clean = await sharp(buf).png().toBuffer(); // re-encode, drop metadata
+  const clean = await open().png().toBuffer().catch(() => null); // re-encode, drop metadata
+  if (!clean) return { ok: false as const, reason: 'unreadable' };
   if (config.MODERATION_DRIVER !== 'mock') {
     const a = await moderation.analyzeImage(clean, 'image/png');
     report.faces = a.faces.length; report.realPhotoFace = a.realPhotoFace;

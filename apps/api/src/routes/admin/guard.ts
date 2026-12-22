@@ -2,6 +2,7 @@ import type { FastifyRequest } from 'fastify';
 import net from 'node:net';
 import { config } from '../../lib/config.js';
 import { forbidden, unauthorized } from '../../lib/errors.js';
+import { one } from '../../lib/db.js';
 import { clientIp, type SessionUser } from '../../http/context.js';
 
 export type Perm =
@@ -28,6 +29,12 @@ function ipAllowed(ip: string) {
   }
   const clean = ip.replace(/^::ffff:/, '');
   return bl.check(clean, net.isIPv6(clean) ? 'ipv6' : 'ipv4');
+}
+
+/** Only a superadmin may restrict, restore or sign out another staff member. */
+export async function assertManageable(me: SessionUser, userId: string) {
+  const t = await one<{ role: string }>('SELECT role FROM users WHERE id::text=$1', [userId]);
+  if (t && t.role !== 'user' && userId !== me.id && me.role !== 'superadmin') throw forbidden('STAFF_ACCOUNT', 'Only a superadmin can change a staff account.');
 }
 
 /** RBAC + mandatory 2FA + IP allowlist (dev guide §4.6). */

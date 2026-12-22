@@ -57,9 +57,9 @@ export async function paymentRoutes(app: FastifyInstance) {
   });
 
   /** NOWPayments IPN. No session; signature is mandatory. Respond fast. */
-  app.post('/webhooks/nowpayments', async (req, reply) => {
+  app.post('/webhooks/nowpayments', { config: { rateLimit: { max: 600, timeWindow: '1 minute' } } }, async (req, reply) => {
     const r = await handleIpn(req.rawBody ?? '', req.headers['x-nowpayments-sig'] as string | undefined);
-    return reply.code(r.status).send(r.status === 200 ? { ok: true } : { error: { code: 'BAD_SIGNATURE' } });
+    return reply.code(r.status).send(r.status === 200 ? { ok: true } : { error: { code: r.status === 401 ? 'BAD_SIGNATURE' : 'NOT_PROCESSED' } });
   });
 
   /**

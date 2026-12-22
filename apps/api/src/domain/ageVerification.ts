@@ -27,8 +27,8 @@ export async function startVerification(userId: string, level: 'L2' | 'L3') {
     headers: { 'content-type': 'application/json', authorization: `Bearer ${config.AGE_VERIFICATION_API_KEY}` },
     body: JSON.stringify({ reference: row!.id, level, method, callback_url: `${config.API_PUBLIC_URL}/webhooks/age-verification/generic`, return_url: ret }),
     signal: AbortSignal.timeout(15_000),
-  });
-  if (!res.ok) throw new ApiError(502, 'AV_VENDOR_ERROR', 'Age verification provider unavailable');
+  }).catch((e) => { console.warn('[age-verification]', (e as Error).message); return null; });
+  if (!res?.ok) throw new ApiError(502, 'AV_VENDOR_ERROR', 'Age verification provider unavailable');
   const b: any = await res.json();
   await q('UPDATE age_verifications SET vendor_ref=$2 WHERE id=$1', [row!.id, String(b.session_id)]);
   return { id: row!.id, redirect_url: b.redirect_url };

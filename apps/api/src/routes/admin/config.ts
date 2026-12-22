@@ -8,6 +8,16 @@ import { invalidatePolicies } from '../../domain/policy.js';
 import { allSettings, DEFAULT_SETTINGS } from '../../lib/settings.js';
 import { badRequest, notFound } from '../../lib/errors.js';
 
+const credits = z.number().int().min(1).max(100_000);
+/** A wrong value here breaks prices or switches a safety limit off for everyone, so check the shape too. */
+const SETTING: Record<string, z.ZodTypeAny> = {
+  pricing: z.object({ standard: credits, hd: credits, multiview: credits, inpaint: credits, upscale2x: credits, upscale4x: credits, consistency: credits.or(z.literal(0)) }).strict(),
+  risk_thresholds: z.object({ minor_blocks_24h_suspend: z.number().int().min(1).max(5), any_blocks_24h_limit: z.number().int().min(1).max(1000) }).strict(),
+  signup_bonus_credits: z.number().int().min(0).max(100_000),
+  legal_pages_draft: z.boolean(),
+};
+const TEXT = z.string().max(500);
+
 export async function adminConfig(app: FastifyInstance) {
   // Region policies
   app.get('/admin/regions', async (req) => { staff(req, 'regions'); return { items: await q('SELECT * FROM region_policies ORDER BY country_code, subdivision') }; });
@@ -43,9 +53,13 @@ export async function adminConfig(app: FastifyInstance) {
   app.put('/admin/settings/:key', async (req) => {
     const me = staff(req, 'settings');
     const key = (req.params as any).key;
-    if (!(key in DEFAULT_SETTINGS)) throw badRequest('UNKNOWN_KEY');
+    if (!Object.hasOwn(DEFAULT_SETTINGS, key)) throw badRequest('UNKNOWN_KEY');
     const { value } = z.object({ value: z.any() }).parse(req.body);
-    if (key === 'risk_thresholds' && (value?.minor_blocks_24h_suspend > 5 || value?.minor_blocks_24h_suspend < 1)) throw badRequest('OUT_OF_RANGE', 'Minor-block suspension threshold must be 1–5.');
+    const ok = (SETTING[key] ?? TEXT).safeParse(value);
+    if (!ok.success) {
+      const i = ok.error.issues[0];
+      throw badRequest('OUT_OF_RANGE', `${[key, ...i.path].join('.')}: ${i.message}`);
+    }
     await q('INSERT INTO site_settings(key, value, updated_by) VALUES ($1,$2,$3) ON CONFLICT (key) DO UPDATE SET value=$2, updated_by=$3, updated_at=now()', [key, JSON.stringify(value), me.id]);
     await audit(me.id, 'settings.update', `setting:${key}`, { value }, clientIp(req));
     return { ok: true };

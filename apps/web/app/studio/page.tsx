@@ -2,10 +2,11 @@
 import Link from 'next/link';
 import { Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import { useSearchParams } from 'next/navigation';
-import { api, uid } from '@/lib/api';
+import { api, useChargeOnce } from '@/lib/api';
 import { useI18n } from '@/lib/i18n';
 import { useMe, useTaxonomy } from '@/lib/me';
 import { ErrorText, useAction } from '@/components/Form';
+import { Chip } from '@/components/Chip';
 import { ImageCard } from '@/components/ImageCard';
 
 type Recipe = any;
@@ -29,7 +30,7 @@ function Chips({ opts, value, onChange, L, multi, max }: { opts: any[]; value: s
     if (arr.includes(c)) { if (arr.length > 1) onChange(arr.filter((x) => x !== c)); }
     else onChange(max && arr.length >= max ? [...arr.slice(1), c] : [...arr, c]);
   };
-  return <div className="flex flex-wrap gap-1.5">{opts.map((o) => <span key={o.code} className={`chip ${has(o.code) ? 'chip-on' : ''}`} onClick={() => toggle(o.code)}>{L(o.label ?? o.title) || o.code}{o.rating && o.rating !== 'sfw' ? ` · ${o.rating}` : ''}</span>)}</div>;
+  return <div className="flex flex-wrap gap-1.5">{opts.map((o) => <Chip key={o.code} on={has(o.code)} onClick={() => toggle(o.code)}>{L(o.label ?? o.title) || o.code}{o.rating && o.rating !== 'sfw' ? ` · ${o.rating}` : ''}</Chip>)}</div>;
 }
 const Sel = ({ label, value, onChange, opts, L }: any) => (
   <label className="block"><span className="label">{label}</span>
@@ -49,6 +50,7 @@ function Studio() {
   const [job, setJob] = useState<any>(null);
   const [history, setHistory] = useState<any[]>([]);
   const a = useAction();
+  const chargeOnce = useChargeOnce();
   const fileRef = useRef<HTMLInputElement>(null);
 
   const set = (path: string, v: any) => setR((prev: Recipe) => {
@@ -58,7 +60,7 @@ function Studio() {
   });
 
   useEffect(() => { api('/assets').then((x) => setAssets(x.items)).catch(() => {}); }, [me?.allowed_ratings.join()]);
-  useEffect(() => { if (me) { api('/characters').then((x) => setChars(x.items)); api('/generations').then((x) => setHistory(x.items)); } }, [me?.id]);
+  useEffect(() => { if (me) { api('/characters').then((x) => setChars(x.items)).catch(() => {}); api('/generations').then((x) => setHistory(x.items)).catch(() => {}); } }, [me?.id]);
   useEffect(() => {
     const from = sp.get('from');
     if (from) api(`/gallery/${from}`).then((img) => img.recipe && setR({ ...img.recipe, output: { ...img.recipe.output, seed: null } })).catch(() => {});
@@ -70,15 +72,18 @@ function Studio() {
   // live estimate
   useEffect(() => {
     if (!me) return;
-    const h = setTimeout(() => { api('/studio/estimate', { body: { recipe: r, character_id: characterId ?? undefined } }).then(setEst).catch((e) => setEst({ error: e.message })); }, 350);
-    return () => clearTimeout(h);
+    let stale = false;
+    const show = (v: any) => { if (!stale) setEst(v); };
+    const h = setTimeout(() => { api('/studio/estimate', { body: { recipe: r, character_id: characterId ?? undefined } }).then(show).catch((e) => show({ error: e.message })); }, 350);
+    return () => { stale = true; clearTimeout(h); };
   }, [JSON.stringify(r), characterId, me?.id]);
 
   // poll job
   useEffect(() => {
     if (!job || !['queued', 'running'].includes(job.status)) return;
     const h = setInterval(async () => {
-      const j = await api(`/generations/${job.id}`);
+      const j = await api(`/generations/${job.id}`).catch(() => null); // connection hiccup: ask again next second
+      if (!j) return;
       setJob(j);
       if (!['queued', 'running'].includes(j.status)) { refresh(); setHistory((hst) => [j, ...hst.filter((x) => x.id !== j.id)]); }
     }, 1000);
@@ -86,7 +91,7 @@ function Studio() {
   }, [job?.id, job?.status]);
 
   const generate = () => a.run(async () => {
-    const res = await api('/generations', { body: { recipe: r, character_id: characterId ?? undefined }, idem: uid() });
+    const res = await chargeOnce('/generations', { recipe: r, character_id: characterId ?? undefined });
     setJob({ id: res.job_id, status: res.status, images: [] });
     refresh();
   });
@@ -116,8 +121,8 @@ function Studio() {
         {chars.length > 0 && (
           <Section title={t('studio.characters')}>
             <div className="flex flex-wrap gap-1.5">
-              <span className={`chip ${!characterId ? 'chip-on' : ''}`} onClick={() => setCharacterId(null)}>— none —</span>
-              {chars.map((c) => <span key={c.id} className={`chip ${characterId === c.id ? 'chip-on' : ''}`} onClick={() => loadChar(c)}>{c.name}</span>)}
+              <Chip on={!characterId} onClick={() => setCharacterId(null)}>— none —</Chip>
+              {chars.map((c) => <Chip key={c.id} on={characterId === c.id} onClick={() => loadChar(c)}>{c.name}</Chip>)}
             </div>
             {locked && <p className="text-xs text-muted">Identity & appearance are locked to this character; change outfit, pose and scene freely.</p>}
           </Section>
@@ -203,7 +208,7 @@ function Studio() {
             {['queued', 'running'].includes(job.status) && <div className="flex items-center gap-2 text-sm text-muted"><span className="h-3 w-3 animate-ping rounded-full bg-accent" />{t('studio.running')}</div>}
             {job.status === 'blocked_input' || job.status === 'blocked_output' ? <p className="text-sm text-rose-300">{t('studio.blocked')}</p> : null}
             {job.status === 'failed' && <p className="text-sm text-amber-300">{t('studio.failed')}</p>}
-            {job.status === 'partial' && <p className="text-xs text-amber-300">{job.blocked_count} image(s) withheld by safety review and not charged.</p>}
+            {job.status === 'partial' && <p className="text-xs text-amber-300">{job.blocked_count > 0 ? `${job.blocked_count} image(s) withheld by safety review and not charged.` : `${job.image_count - job.images.length} image(s) could not be produced and were not charged.`}</p>}
             <div className="grid grid-cols-2 gap-2">{job.images?.map((i: any) => <ImageCard key={i.id} img={i} warning={me.region.warning_label} />)}</div>
             {job.credits_charged != null && <p className="text-xs text-muted">Charged {job.credits_charged} credits.</p>}
           </div>

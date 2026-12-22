@@ -11,7 +11,7 @@ export default function Support() {
   const [items, setItems] = useState<any[]>([]);
   const [f, setF] = useState({ subject: '', body: '', category: 'general' });
   const a = useAction();
-  const load = () => api('/support/tickets').then((r) => setItems(r.items));
+  const load = () => api('/support/tickets').then((r) => setItems(r.items)).catch((e) => a.setError(e.message));
   useEffect(() => { if (me) load(); }, [me?.id]);
   if (!me) return <Link href="/login" className="text-accent">Sign in</Link>;
   const submit = (e: React.FormEvent) => { e.preventDefault(); a.run(async () => { await api('/support/tickets', { body: f }); setF({ subject: '', body: '', category: 'general' }); load(); }); };

@@ -80,7 +80,7 @@ export async function applyRisk(userId: string, category: string) {
   const th = await getSetting<{ minor_blocks_24h_suspend: number; any_blocks_24h_limit: number }>('risk_thresholds');
   const r = await one<{ minor: number; total: number }>(
     `SELECT COUNT(*) FILTER (WHERE category IN ('minor','csam_suspect'))::int AS minor, COUNT(*)::int AS total
-     FROM moderation_events WHERE user_id=$1 AND created_at > now() - interval '24 hours' AND gate IN ('input','output','upload')`, [userId]);
+     FROM moderation_events WHERE user_id=$1 AND created_at > now() - interval '24 hours' AND gate IN ('input','output','upload') AND category <> 'moderation_unavailable'`, [userId]);
   if (!r) return;
   if (r.minor >= th.minor_blocks_24h_suspend) {
     const u = await one("UPDATE users SET status='suspended' WHERE id=$1 AND status IN ('active','limited') RETURNING id", [userId]);

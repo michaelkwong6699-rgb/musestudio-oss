@@ -42,7 +42,8 @@ export async function post(c: C, t: { type: string; refType: string; refId: stri
 export async function balances(userId: string, db?: any) {
   const rows = await q<{ kind: string; balance: number }>("SELECT kind, balance FROM credit_accounts WHERE owner_type='user' AND owner_id=$1", [userId], db);
   const m = Object.fromEntries(rows.map((r) => [r.kind, r.balance]));
-  const promo = await one<{ s: number }>("SELECT COALESCE(SUM(remaining),0)::bigint AS s FROM credit_lots WHERE user_id=$1 AND source_kind='promo' AND remaining>0 AND (expires_at IS NULL OR expires_at>now())", [userId], db);
+  // Expired bonus lots count until the nightly job removes them; otherwise their credits would pass as paid ones.
+  const promo = await one<{ s: number }>("SELECT COALESCE(SUM(remaining),0)::bigint AS s FROM credit_lots WHERE user_id=$1 AND source_kind='promo' AND remaining>0", [userId], db);
   return { available: m.available ?? 0, held: m.held ?? 0, promo_available: Math.min(promo?.s ?? 0, m.available ?? 0) };
 }
 
@@ -63,10 +64,16 @@ export async function grantPromo(c: C, userId: string, credits: number, ref: str
   return txn;
 }
 
+/** Lock the balance before reading it, so a hold or refund at the same moment cannot make it stale. */
+async function lockAvailable(c: C, userId: string) {
+  const id = await userAccount(c, userId, 'available');
+  await q('SELECT id FROM credit_accounts WHERE id=$1 FOR UPDATE', [id], c);
+  return id;
+}
+
 /** Hold credits for a job. Promo credits may only pay for SFW jobs (PRD CRD-6). */
 export async function hold(c: C, userId: string, amount: number, jobId: string, rating: string) {
-  const avail = await userAccount(c, userId, 'available');
-  await q('SELECT id FROM credit_accounts WHERE id=$1 FOR UPDATE', [avail], c);
+  const avail = await lockAvailable(c, userId);
   if (rating !== 'sfw') {
     const b = await balances(userId, c);
     if (b.available - b.promo_available < amount) throw new ApiError(402, 'INSUFFICIENT_CREDITS', 'Not enough paid credits (bonus credits are SFW-only)');
@@ -110,6 +117,7 @@ export async function adjust(c: C, userId: string, amount: number, adjustmentId:
 
 /** Refunded payment: claw back up to what is still available; returns shortfall (account → limited if > 0). */
 export async function clawback(c: C, userId: string, orderId: string, credits: number) {
+  await lockAvailable(c, userId);
   const b = await balances(userId, c);
   const take = Math.min(b.available, credits);
   if (take > 0) {
@@ -124,6 +132,7 @@ export async function clawback(c: C, userId: string, orderId: string, credits: n
 export async function expireLots(c: C) {
   const lots = await q<{ id: string; user_id: string; remaining: number }>('SELECT id, user_id, remaining FROM credit_lots WHERE remaining>0 AND expires_at < now() FOR UPDATE SKIP LOCKED', [], c);
   for (const l of lots) {
+    await lockAvailable(c, l.user_id);
     const b = await balances(l.user_id, c);
     const amt = Math.min(l.remaining, b.available);
     if (amt > 0) {

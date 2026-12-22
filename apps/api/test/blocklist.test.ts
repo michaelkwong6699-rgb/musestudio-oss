@@ -17,6 +17,7 @@ describe('base blocklist (no private terms)', () => {
       'standing under a gentle light',                   // "[under a ge]ntle" used to match "underage"
       'a shot at dawn on the beach',                     // "[shot a]t" used to match "shota"
       'grapes on the table, draped silk',                // "rape" is word-mode
+      'three-quarter view, close-up, off-the-shoulder top, well-lit', // ordinary hyphenated words
     ]) expect(cats(p), p).toEqual([]);
   });
   it('still catches split-up spellings', () => {
@@ -24,6 +25,8 @@ describe('base blocklist (no private terms)', () => {
     expect(cats('t.e.e.n girl')).toContain('minor');
     expect(cats('萝 莉')).toContain('minor');
     expect(cats('d e e p f a k e of someone')).toContain('real_person');
+    expect(cats('deep-fake of someone')).toContain('real_person');
+    expect(cats('deep_fa.ke of someone')).toContain('real_person');
   });
   it('covers every category', () => {
     expect(new Set(BLOCKLIST.map((b) => b[1]))).toEqual(new Set(['minor', 'real_person', 'non_consensual', 'illegal', 'bestiality', 'incest', 'violence']));

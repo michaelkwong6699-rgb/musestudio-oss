@@ -3,11 +3,11 @@ import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import sharp from 'sharp';
 import { one, q, tx } from '../../lib/db.js';
-import { staff } from './guard.js';
+import { assertManageable, staff } from './guard.js';
 import { audit } from '../../lib/audit.js';
 import { clientIp } from '../../http/context.js';
 import { storage } from '../../storage/storage.js';
-import { badRequest, notFound } from '../../lib/errors.js';
+import { badRequest, forbidden, notFound } from '../../lib/errors.js';
 import { invalidateTerms, loadTerms, matchTerms } from '../../safety/blocklist.js';
 import { findUnderageNumbers } from '../../safety/normalize.js';
 import { sendMail } from '../../lib/mailer.js';
@@ -63,20 +63,24 @@ export async function adminSafety(app: FastifyInstance) {
   });
 
   const ACTION_EFFECT: Record<string, (c: any, type: string, id: string) => Promise<void>> = {
-    hide: async (c, t, id) => { if (t === 'image') await q("UPDATE images SET status='hidden' WHERE id::text=$1", [id], c); if (t === 'character') await q("UPDATE characters SET status='hidden' WHERE id::text=$1", [id], c); },
-    unhide: async (c, t, id) => { if (t === 'image') await q("UPDATE images SET status='visible' WHERE id::text=$1 AND status='hidden'", [id], c); if (t === 'character') await q("UPDATE characters SET status='active' WHERE id::text=$1", [id], c); },
-    remove: async (c, t, id) => { if (t === 'image') await q("UPDATE images SET status='removed', visibility='private' WHERE id::text=$1", [id], c); if (t === 'character') await q("UPDATE characters SET status='removed' WHERE id::text=$1", [id], c); },
+    hide: async (c, t, id) => { if (t === 'image') await q("UPDATE images SET status='hidden' WHERE id::text=$1 AND status='visible'", [id], c); if (t === 'character') await q("UPDATE characters SET status='hidden' WHERE id::text=$1 AND status='active'", [id], c); },
+    unhide: async (c, t, id) => { if (t === 'image') await q("UPDATE images SET status='visible' WHERE id::text=$1 AND status='hidden'", [id], c); if (t === 'character') await q("UPDATE characters SET status='active' WHERE id::text=$1 AND status='hidden'", [id], c); },
+    remove: async (c, t, id) => { if (t === 'image') await q("UPDATE images SET status='removed', visibility='private' WHERE id::text=$1 AND status <> 'quarantined'", [id], c); if (t === 'character') await q("UPDATE characters SET status='removed' WHERE id::text=$1", [id], c); },
     quarantine: async (c, t, id) => { if (t === 'image') await quarantineImages(c, 'id::text=$1', [id]); },
     restore: async (c, t, id) => {
-      if (t === 'user') await q("UPDATE users SET status='active' WHERE id::text=$1", [id], c);
-      if (t === 'image') await releaseImage(c, id);
+      if (t === 'user') await q("UPDATE users SET status='active' WHERE id::text=$1 AND status <> 'deleted'", [id], c);
+      if (t === 'image') {
+        const held = await one("SELECT 1 FROM legal_holds WHERE image_id::text=$1 AND category='csam_suspect' AND status <> 'closed'", [id], c);
+        if (held) throw badRequest('LEGAL_HOLD', 'This picture is under a legal hold. Close the hold before restoring it.');
+        await releaseImage(c, id);
+      }
     },
     warn: async () => {},
-    limit: async (c, t, id) => { if (t === 'user') await q("UPDATE users SET status='limited', nsfw_enabled=false WHERE id::text=$1", [id], c); },
-    suspend: async (c, t, id) => { if (t === 'user') { await q("UPDATE users SET status='suspended' WHERE id::text=$1", [id], c); await q('DELETE FROM sessions WHERE user_id::text=$1', [id], c); } },
+    limit: async (c, t, id) => { if (t === 'user') await q("UPDATE users SET status='limited', nsfw_enabled=false WHERE id::text=$1 AND status <> 'deleted'", [id], c); },
+    suspend: async (c, t, id) => { if (t === 'user') { await q("UPDATE users SET status='suspended' WHERE id::text=$1 AND status <> 'deleted'", [id], c); await q('DELETE FROM sessions WHERE user_id::text=$1', [id], c); } },
     ban: async (c, t, id) => {
       if (t !== 'user') return;
-      await q("UPDATE users SET status='banned', nsfw_enabled=false WHERE id::text=$1", [id], c);
+      await q("UPDATE users SET status='banned', nsfw_enabled=false WHERE id::text=$1 AND status <> 'deleted'", [id], c);
       await q('DELETE FROM sessions WHERE user_id::text=$1', [id], c);
       await q("UPDATE images SET visibility='private' WHERE user_id::text=$1", [id], c);
     },
@@ -95,6 +99,10 @@ export async function adminSafety(app: FastifyInstance) {
     }).parse(req.body);
     if (['suspend', 'ban', 'limit'].includes(b.action) && b.target_type !== 'user') throw badRequest('ACTION_NEEDS_USER');
     if (b.target_type === 'likeness' && !['dismiss', 'escalate_legal'].includes(b.action)) throw badRequest('ACTION_NOT_APPLICABLE', 'Likeness claims can only be dismissed or escalated.');
+    if (b.target_type === 'user' && ['limit', 'suspend', 'ban', 'restore'].includes(b.action)) {
+      if (b.target_id === me.id) throw forbidden('SELF_CHANGE', 'You cannot change your own status.');
+      await assertManageable(me, b.target_id);
+    }
     await tx(async (c) => {
       await ACTION_EFFECT[b.action](c, b.target_type, b.target_id);
       await q('INSERT INTO moderation_actions(actor_id, target_type, target_id, action, reason, report_id) VALUES ($1,$2,$3,$4,$5,$6)', [me.id, b.target_type, b.target_id, b.action, b.reason, b.report_id ?? null], c);
@@ -174,7 +182,7 @@ export async function adminSafety(app: FastifyInstance) {
     const me = staff(req, 'blocklist');
     const b = z.object({ term: z.string().min(1).max(200), lang: z.string().default('any'), category: z.enum(['minor', 'real_person', 'non_consensual', 'illegal', 'violence', 'bestiality', 'incest', 'other']), match_mode: z.enum(['contains', 'word', 'regex']).default('contains') }).parse(req.body);
     if (b.match_mode === 'regex') { try { new RegExp(b.term, 'iu'); } catch { throw badRequest('BAD_REGEX'); } }
-    const r = await one('INSERT INTO blocklist_terms(term, lang, category, match_mode) VALUES ($1,$2,$3,$4) ON CONFLICT (term, category) DO UPDATE SET enabled=true RETURNING *', [b.term, b.lang, b.category, b.match_mode]);
+    const r = await one('INSERT INTO blocklist_terms(term, lang, category, match_mode) VALUES ($1,$2,$3,$4) ON CONFLICT (term, category) DO UPDATE SET enabled=true, match_mode=CASE WHEN EXCLUDED.category=\'minor\' THEN blocklist_terms.match_mode ELSE EXCLUDED.match_mode END RETURNING *', [b.term, b.lang, b.category, b.match_mode]);
     invalidateTerms();
     await audit(me.id, 'blocklist.add', `term:${r.id}`, b, clientIp(req));
     return r;

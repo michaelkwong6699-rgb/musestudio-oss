@@ -8,7 +8,23 @@ export function normalizeText(input: string) {
   const leet = s.replace(/[0134578@$!|+]/g, (c) => LEET[c] ?? c);
   const spaced = leet.replace(/[^\p{L}\p{N}]+/gu, ' ').replace(/(\p{L})\1{2,}/gu, '$1$1').trim();
   const compact = spaced.replace(/\s+/g, '');
-  return { raw: s, spaced, compact, joined: joinFragments(spaced) };
+  return { raw: s, spaced, compact, joined: joinFragments(spaced), glued: gluedPieces(leet) };
+}
+
+/**
+ * Whole pieces of one word split by punctuation ("deep-fake", "deep_fa.ke") → every run of them joined.
+ * Only complete pieces count, so "shot-at-dawn" yields "shotat", never "shota".
+ */
+function gluedPieces(leet: string) {
+  const out = new Set<string>();
+  for (const word of leet.split(/[\s,;:/]+/)) {
+    const p = word.split(/[^\p{L}\p{N}]+/u).filter(Boolean);
+    for (let i = 0; i < p.length; i++) {
+      let run = p[i];
+      for (let j = i + 1; j < p.length && run.length < 40; j++) out.add(run += p[j]);
+    }
+  }
+  return out;
 }
 
 /**

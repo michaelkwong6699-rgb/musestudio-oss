@@ -6,8 +6,7 @@ import { access, idemKey, requireAgeGate, requireUser } from '../http/context.js
 import { createGeneration, createVariation, prepare } from '../domain/generation.js';
 import { RecipeSchema } from '../domain/recipe.js';
 import { serializeImage } from './catalog.js';
-import { newRedis } from '../lib/redis.js';
-import { jobChannel } from '../lib/queue.js';
+import { onJobEvent } from '../lib/queue.js';
 import { badRequest, notFound } from '../lib/errors.js';
 import { checkPoseUpload } from '../safety/upload.js';
 import { storage } from '../storage/storage.js';
@@ -66,20 +65,29 @@ export async function studioRoutes(app: FastifyInstance) {
   app.get('/generations/:id/events', async (req, reply) => {
     const u = requireUser(req);
     const id = (req.params as any).id;
-    const job = await one('SELECT id, status FROM generation_jobs WHERE id=$1 AND user_id=$2', [id, u.id]);
-    if (!job) throw notFound();
+    const current = () => one('SELECT id, status FROM generation_jobs WHERE id=$1 AND user_id=$2', [id, u.id]);
+    if (!(await current())) throw notFound();
     reply.raw.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-cache', connection: 'keep-alive', 'x-accel-buffering': 'no' });
-    reply.raw.write(`data: ${JSON.stringify({ status: job.status })}\n\n`);
-    const sub = newRedis();
-    await sub.subscribe(jobChannel(id));
+    let off: (() => void) | undefined;
+    let done = false;
     const ping = setInterval(() => reply.raw.write(': ping\n\n'), 15_000);
-    const close = () => { clearInterval(ping); sub.quit().catch(() => {}); };
-    sub.on('message', (_c, msg) => {
+    const close = () => { done = true; clearInterval(ping); off?.(); };
+    const send = (msg: string) => {
+      if (done) return;
       reply.raw.write(`data: ${msg}\n\n`);
-      const s = JSON.parse(msg).status;
-      if (!['queued', 'running'].includes(s)) { close(); reply.raw.end(); }
-    });
-    req.raw.on('close', close);
+      if (!['queued', 'running'].includes(JSON.parse(msg).status)) { close(); reply.raw.end(); }
+    };
+    reply.raw.on('close', close);
+    try {
+      off = await onJobEvent(id, send);
+      if (done) { off(); return reply; } // the viewer left while we were subscribing
+      // Read the status only now: a job that finished before we listened will not announce it again.
+      send(JSON.stringify({ status: (await current())?.status ?? 'failed' }));
+    } catch (e) {
+      req.log.error(e);
+      close();
+      reply.raw.end();
+    }
     return reply;
   });
 
@@ -101,15 +109,16 @@ export async function studioRoutes(app: FastifyInstance) {
     const u = requireUser(req);
     const b = CharBody.partial().parse(req.body);
     const recipe = b.recipe ? RecipeSchema.parse(b.recipe) : null;
-    if (b.name) { const g = await inputGate({ extra: b.name }); if (!g.ok) throw contentPolicy(); }
-    const r = await one('UPDATE characters SET name=COALESCE($3,name), recipe=COALESCE($4,recipe) WHERE id=$1 AND user_id=$2 RETURNING id, name, recipe',
+    const g = await inputGate({ extra: `${b.name ?? ''} ${recipe?.extra_text ?? ''}`.trim() });
+    if (!g.ok) { await recordEvent({ userId: u.id, gate: 'input', category: g.category, detail: g.detail }); await applyRisk(u.id, g.category); throw contentPolicy(); }
+    const r = await one("UPDATE characters SET name=COALESCE($3,name), recipe=COALESCE($4,recipe) WHERE id=$1 AND user_id=$2 AND status='active' RETURNING id, name, recipe",
       [(req.params as any).id, u.id, b.name ?? null, recipe ? JSON.stringify(recipe) : null]);
     if (!r) throw notFound();
     return r;
   });
   app.delete('/characters/:id', async (req) => {
     const u = requireUser(req);
-    await q("UPDATE characters SET status='removed' WHERE id=$1 AND user_id=$2", [(req.params as any).id, u.id]);
+    await q("UPDATE characters SET status='removed' WHERE id=$1 AND user_id=$2 AND status='active'", [(req.params as any).id, u.id]);
     return { ok: true };
   });
 

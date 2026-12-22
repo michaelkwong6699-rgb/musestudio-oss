@@ -1,9 +1,10 @@
 'use client';
 import Link from 'next/link';
 import { useEffect, useState } from 'react';
-import { api, uid } from '@/lib/api';
+import { api, useChargeOnce } from '@/lib/api';
 import { useI18n } from '@/lib/i18n';
 import { useMe } from '@/lib/me';
+import { Chip } from '@/components/Chip';
 import { ErrorText, useAction } from '@/components/Form';
 
 const STATUS_COLOR: Record<string, string> = { paid: 'text-emerald-300', pending: 'text-amber-300', partial: 'text-amber-300', created: 'text-muted', expired: 'text-muted', failed: 'text-rose-300', refunded: 'text-rose-300', review: 'text-amber-300' };
@@ -19,14 +20,16 @@ export default function Credits() {
   const [pkg, setPkg] = useState<string>('');
   const [cur, setCur] = useState('usdttrc20');
   const a = useAction();
+  const chargeOnce = useChargeOnce();
+  const failed = (e: Error) => a.setError(e.message);
   useEffect(() => {
-    api('/payments/packages').then((r) => { setPkgs(r.items); setPkg(r.items[1]?.id ?? r.items[0]?.id); });
-    api('/payments/currencies').then((r) => setCurs(r.items));
-    if (me) { api('/payments/orders').then((r) => setOrders(r.items)); api('/credits/ledger').then((r) => setLedger(r.items)); api('/credits/balance').then(setBal); }
+    api('/payments/packages').then((r) => { setPkgs(r.items); setPkg(r.items[1]?.id ?? r.items[0]?.id); }).catch(failed);
+    api('/payments/currencies').then((r) => setCurs(r.items)).catch(failed);
+    if (me) { api('/payments/orders').then((r) => setOrders(r.items)).catch(failed); api('/credits/ledger').then((r) => setLedger(r.items)).catch(failed); api('/credits/balance').then(setBal).catch(failed); }
   }, [me?.id]);
   if (!me) return <p className="text-muted"><Link href="/login" className="text-accent">{t('nav.login')}</Link></p>;
   const pay = () => a.run(async () => {
-    const o = await api('/payments/orders', { body: { package_id: pkg, pay_currency: cur, mode: 'invoice' }, idem: uid() });
+    const o = await chargeOnce('/payments/orders', { package_id: pkg, pay_currency: cur, mode: 'invoice' });
     window.location.href = o.invoice_url;
   });
   const selected = curs.find((c) => c.code === cur);
@@ -49,7 +52,7 @@ export default function Credits() {
         </div>
         <div>
           <span className="label">{t('cr.network')}</span>
-          <div className="flex flex-wrap gap-1.5">{curs.map((c) => <span key={c.code} onClick={() => setCur(c.code)} className={`chip ${cur === c.code ? 'chip-on' : ''}`}>{c.label} · {c.network}{c.featured ? ' ★' : ''}</span>)}</div>
+          <div className="flex flex-wrap gap-1.5">{curs.map((c) => <Chip key={c.code} on={cur === c.code} onClick={() => setCur(c.code)}>{c.label} · {c.network}{c.featured ? ' ★' : ''}</Chip>)}</div>
           {selected && <p className="mt-2 text-xs text-amber-300">⚠ {t('cr.warn')} {selected.network}: {selected.address_hint}</p>}
         </div>
         <ErrorText error={a.error} />

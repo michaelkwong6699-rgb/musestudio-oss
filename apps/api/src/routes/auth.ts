@@ -63,9 +63,10 @@ export async function authRoutes(app: FastifyInstance) {
     const hash = await bcrypt.hash(b.password, 12);
     const u = await one<{ id: string }>(
       `INSERT INTO users(email, password_hash, birth_year, country_code, locale, terms_accepted_at, age_gate_confirmed_at, last_ip_country)
-       VALUES ($1,$2,$3,$4,$5, now(), CASE WHEN $6 THEN now() END, $7) RETURNING id`,
+       VALUES ($1,$2,$3,$4,$5, now(), CASE WHEN $6 THEN now() END, $7) ON CONFLICT (email) DO NOTHING RETURNING id`,
       [b.email, hash, b.birth_year, b.country_code, b.locale ?? 'en', hasAgeGate(req), req.geo.country]);
-    const token = await issueEmailToken(u!.id, 'verify', 60 * 24);
+    if (!u) throw new ApiError(409, 'EMAIL_TAKEN', 'An account with this email already exists.'); // registered twice at once
+    const token = await issueEmailToken(u.id, 'verify', 60 * 24);
     await sendMail(b.email, 'Verify your email', `Confirm your email: ${config.PUBLIC_BASE_URL}/verify-email?token=${token}`);
     await createSession(reply, req, u!.id);
     return { id: u!.id, email_verification_sent: true, ...(isProd ? {} : { dev_verify_token: token }) };

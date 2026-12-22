@@ -31,7 +31,7 @@ export async function processOutput(raw: Buffer, mime: string, ctx: ProcessCtx) 
     await recordEvent({ userId: ctx.userId, jobId: ctx.jobId, imageId, gate: 'output', category: decision.category!, detail: scores });
     if (ctx.userId) {
       if (decision.category === 'csam_suspect') await handleCsamSuspect(ctx.userId, { jobId: ctx.jobId ?? undefined, imageId });
-      else {
+      else if (decision.category !== 'moderation_unavailable') { // our outage, not the user's doing
         await applyRisk(ctx.userId, decision.category!);
         if (decision.category === 'minor' || decision.category === 'real_person') await openSafetyReport('image', imageId, decision.category, `AUTO output gate: ${decision.category}`);
       }

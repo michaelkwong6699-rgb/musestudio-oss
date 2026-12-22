@@ -1,9 +1,10 @@
 'use client';
-import { Suspense, useEffect, useState } from 'react';
+import { Suspense, useEffect, useRef, useState } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { useI18n } from '@/lib/i18n';
 import { api } from '@/lib/api';
 import { useMe, useTaxonomy } from '@/lib/me';
+import { Chip } from '@/components/Chip';
 import { ImageCard, Masonry, type Img } from '@/components/ImageCard';
 
 function Gallery() {
@@ -17,10 +18,14 @@ function Gallery() {
   const [warning, setWarning] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const qs = sp.toString();
+  const [error, setError] = useState('');
+  const latest = useRef(0);
   const load = async (c?: string | null) => {
-    setLoading(true);
+    const n = ++latest.current; // answers for an earlier filter are dropped
+    setLoading(true); setError('');
     const p = new URLSearchParams(qs); if (c) p.set('cursor', c);
-    const r = await api(`/gallery?${p}`);
+    const r = await api(`/gallery?${p}`).catch((e) => { if (n === latest.current) { setError(e.message); setLoading(false); } return null; });
+    if (!r || n !== latest.current) return;
     setItems((prev) => (c ? [...prev, ...r.items] : r.items)); setCursor(r.next_cursor); setWarning(r.warning_label); setLoading(false);
   };
   useEffect(() => { load(null); }, [qs]);
@@ -28,7 +33,7 @@ function Gallery() {
   const Row = ({ k, label, opts }: { k: string; label: string; opts: { code: string; label: any }[] }) => (
     <div className="flex flex-wrap items-center gap-1.5">
       <span className="w-24 shrink-0 text-xs text-muted">{label}</span>
-      {opts.map((o) => <span key={o.code} onClick={() => set(k, o.code)} className={`chip ${sp.get(k) === o.code ? 'chip-on' : ''}`}>{L(o.label) || o.code}</span>)}
+      {opts.map((o) => <Chip key={o.code} on={sp.get(k) === o.code} onClick={() => set(k, o.code)}>{L(o.label) || o.code}</Chip>)}
     </div>
   );
   const ratings = (me?.allowed_ratings ?? ['sfw']).map((r) => ({ code: r, label: { en: r.toUpperCase() } }));
@@ -45,7 +50,8 @@ function Gallery() {
         </>)}
       </aside>
       <section>
-        {!loading && !items.length && <p className="text-muted">{t('gal.empty')}</p>}
+        {error && <p className="mb-3 text-sm text-rose-300">{error} <button className="text-accent" onClick={() => load(null)}>↻</button></p>}
+        {!loading && !error && !items.length && <p className="text-muted">{t('gal.empty')}</p>}
         <Masonry>{items.map((i) => <ImageCard key={i.id} img={i} href={`/gallery/${i.id}`} warning={warning} />)}</Masonry>
         {cursor && <div className="mt-6 text-center"><button className="btn-ghost" onClick={() => load(cursor)} disabled={loading}>{t('gal.more')}</button></div>}
       </section>

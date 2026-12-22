@@ -32,8 +32,8 @@ export const comfyProvider: AdapterFactory = (cfg) => {
         const deadline = Date.now() + req.timeoutMs;
         while (Date.now() < deadline) {
           await new Promise((s) => setTimeout(s, 1500));
-          const h = await fetchJson(`${ep}/history/${id}`, { timeoutMs: 10_000 });
-          const entry = h.body?.[id];
+          const h = await fetchJson(`${ep}/history/${id}`, { timeoutMs: 10_000 }).catch(() => null); // a hiccup, ask again
+          const entry = h?.body?.[id];
           if (!entry) continue;
           const imgs: { bytes: Buffer; mime: string; seed: number }[] = [];
           for (const out of Object.values<any>(entry.outputs ?? {})) {

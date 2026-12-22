@@ -1,7 +1,7 @@
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { one, q, tx } from '../../lib/db.js';
-import { staff } from './guard.js';
+import { assertManageable, staff } from './guard.js';
 import { audit } from '../../lib/audit.js';
 import { clientIp } from '../../http/context.js';
 import { balances, adjust } from '../../domain/ledger.js';
@@ -33,12 +33,12 @@ export async function adminCrm(app: FastifyInstance) {
     const f = z.object({
       q: z.string().optional(), status: z.string().optional(), role: z.string().optional(), country: z.string().optional(), tag: z.string().optional(),
       segment: z.enum(Object.keys(SEGMENTS) as [string, ...string[]]).optional(), sort: z.enum(['created', 'ltv', 'last_login', 'risk']).default('created'),
-      page: z.coerce.number().min(1).default(1), format: z.enum(['json', 'csv']).default('json'),
+      page: z.coerce.number().int().min(1).max(100_000).default(1), format: z.enum(['json', 'csv']).default('json'),
     }).parse(req.query);
     const params: unknown[] = [];
     const where: string[] = ["u.status <> 'deleted'"];
     const add = (sql: string, v: unknown) => { params.push(v); where.push(sql.replaceAll('$?', `$${params.length}`)); };
-    if (f.q) add("(u.email ILIKE $? OR u.display_name ILIKE $? OR u.id::text = $?)", `%${f.q}%`);
+    if (f.q) add("(u.email ILIKE $? OR u.display_name ILIKE $? OR u.id::text ILIKE $?)", `%${f.q}%`);
     if (f.status) add('u.status = $?', f.status);
     if (f.role) add('u.role = $?', f.role);
     if (f.country) add('(u.country_code = $? OR u.last_ip_country = $?)', f.country.toUpperCase());
@@ -52,7 +52,8 @@ export async function adminCrm(app: FastifyInstance) {
       const u = staff(req, 'crm');
       await audit(u.id, 'crm.export_csv', null, { filters: f, rows: rows.length }, clientIp(req));
       const head = ['id', 'email', 'display_name', 'status', 'country_code', 'ltv_usd', 'credits', 'generations', 'created_at', 'last_login_at', 'tags'];
-      const esc = (v: any) => `"${String(v ?? '').replaceAll('"', '""')}"`;
+      // A leading ' keeps spreadsheets from running user-chosen text such as "=HYPERLINK(…)" as a formula.
+      const esc = (v: any) => `"${(typeof v === 'string' && /^[=+\-@\t\r]/.test(v) ? "'" : '') + String(v ?? '').replaceAll('"', '""')}"`;
       reply.header('content-type', 'text/csv; charset=utf-8').header('content-disposition', `attachment; filename="users-${new Date().toISOString().slice(0, 10)}.csv"`);
       return '\ufeff' + [head.join(','), ...rows.map((r) => head.map((h) => esc(Array.isArray(r[h]) ? r[h].join('|') : r[h] instanceof Date ? r[h].toISOString() : r[h])).join(','))].join('\n');
     }
@@ -91,7 +92,8 @@ export async function adminCrm(app: FastifyInstance) {
     if (b.role) staff(req, 'users.roles');
     if (id === me.id && (b.role || b.status)) throw forbidden('SELF_CHANGE', 'You cannot change your own role or status.');
     const before = await one('SELECT status, role, nsfw_enabled FROM users WHERE id=$1', [id]);
-    if (!before) throw notFound();
+    if (!before || before.status === 'deleted') throw notFound();
+    await assertManageable(me, id);
     await tx(async (c) => {
       await q('UPDATE users SET status=COALESCE($2,status), role=COALESCE($3,role), nsfw_enabled=COALESCE($4,nsfw_enabled) WHERE id=$1', [id, b.status ?? null, b.role ?? null, b.nsfw_enabled ?? null], c);
       if (b.status && ['suspended', 'banned'].includes(b.status)) await q('DELETE FROM sessions WHERE user_id=$1', [id], c);
@@ -106,6 +108,7 @@ export async function adminCrm(app: FastifyInstance) {
 
   app.delete('/admin/users/:id/sessions', async (req) => {
     const me = staff(req, 'users.write');
+    await assertManageable(me, (req.params as any).id);
     await q('DELETE FROM sessions WHERE user_id=$1', [(req.params as any).id]);
     await audit(me.id, 'user.force_logout', `user:${(req.params as any).id}`, null, clientIp(req));
     return { ok: true };
