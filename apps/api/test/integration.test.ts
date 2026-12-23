@@ -134,6 +134,16 @@ describe.skipIf(!url)('with a database', () => {
       expect(new Set(r.map((x) => x!.id)).size).toBe(1);
       expect(r.every((x) => x!.invoice_url)).toBe(true);
     });
+    it('waits for the payment page when the same order is still being created', async () => {
+      const u = await user();
+      const o = await db.one(`INSERT INTO payment_orders(user_id, package_id, credits_planned, price_amount, mode, idempotency_key, expires_at)
+        VALUES ($1,$2,1,1,'invoice','busy-key', now() + interval '1 hour') RETURNING id, status`, [u.id, pkg.id]);
+      expect(o!.status).toBe('created');
+      const second = pay.createOrder(u.id, { package_id: pkg.id, mode: 'invoice' }, 'busy-key');
+      await new Promise((r) => setTimeout(r, 100));
+      await db.q("UPDATE payment_orders SET status='pending', invoice_url='https://pay.example/1' WHERE id=$1", [o!.id]);
+      expect((await second)!.invoice_url).toBe('https://pay.example/1');
+    });
     it('sends one alert, not one per request, for forged notices', async () => {
       for (let i = 0; i < 4; i++) expect((await pay.handleIpn(JSON.stringify({ order_id: 'x', pad: 'a'.repeat(9000) }), 'bad')).status).toBe(401);
       expect(mails.length).toBeLessThanOrEqual(1);

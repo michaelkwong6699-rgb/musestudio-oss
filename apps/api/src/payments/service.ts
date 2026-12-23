@@ -23,7 +23,8 @@ export async function listCurrencies() {
 export async function createOrder(userId: string, body: { package_id: string; pay_currency?: string; mode?: 'invoice' | 'direct' }, idemKey: string | null) {
   if (idemKey) {
     const prev = await one('SELECT * FROM payment_orders WHERE user_id=$1 AND idempotency_key=$2', [userId, idemKey]);
-    if (prev) return prev;
+    // still being created by a request that came in a moment ago: it has no payment page yet
+    if (prev) return prev.status === 'created' ? waitForOrder(userId, idemKey) : prev;
   }
   const pkg = await one('SELECT * FROM credit_packages WHERE id=$1 AND active', [body.package_id]);
   if (!pkg) throw notFound('Package not found');
