@@ -1,5 +1,6 @@
 'use client';
 import { createContext, useContext, useEffect, useState, type ReactNode } from 'react';
+import { STRINGS } from './strings';
 
 export type Lang = 'en' | 'zh' | 'zh_tw' | 'ja';
 export const LANGS: { code: Lang; label: string }[] = [
@@ -50,7 +51,7 @@ const zh: Dict = {
   'foot.terms': '服务条款', 'foot.privacy': '隐私政策', 'foot.aup': '可接受使用政策', 'foot.statement': '内容声明', 'foot.likeness': '肖像被冒用申诉', 'foot.contact': '联系我们',
 };
 const zh_tw: Dict = Object.fromEntries(Object.entries(zh).map(([k, v]) => [k, v
-  .replace(/图/g, '圖').replace(/库/g, '庫').replace(/创/g, '創').replace(/台/g, '臺').replace(/积/g, '積').replace(/账/g, '帳').replace(/户/g, '戶').replace(/录/g, '錄')
+  .replace(/图/g, '圖').replace(/库/g, '庫').replace(/创/g, '創').replace(/台/g, '臺').replace(/积/g, '積').replace(/账/g, '帳').replace(/户/g, '戶').replace(/录/g, '錄').replace(/登錄/g, '登入')
   .replace(/册/g, '冊').replace(/仅/g, '僅').replace(/年龄/g, '年齡').replace(/虚/g, '虛').replace(/内/g, '內').replace(/进/g, '進').replace(/开/g, '開').replace(/离/g, '離')
   .replace(/岁/g, '歲').replace(/实/g, '實').replace(/务/g, '務').replace(/条/g, '條').replace(/与/g, '與').replace(/计/g, '計').replace(/饰/g, '飾').replace(/势/g, '勢').replace(/场/g, '場')
   .replace(/组/g, '組').replace(/张/g, '張').replace(/凭/g, '憑').replace(/证/g, '證').replace(/带/g, '帶').replace(/览/g, '覽').replace(/选/g, '選').replace(/级/g, '級').replace(/载/g, '載')
@@ -84,15 +85,16 @@ const ja: Dict = {
   'common.save': '保存', 'common.cancel': 'キャンセル', 'common.submit': '送信', 'common.loading': '読み込み中…', 'common.error': 'エラーが発生しました',
   'foot.terms': '利用規約', 'foot.privacy': 'プライバシー', 'foot.aup': '利用ポリシー', 'foot.statement': 'コンテンツ声明', 'foot.likeness': '肖像の無断使用を報告', 'foot.contact': 'お問い合わせ',
 };
+Object.entries(STRINGS).forEach(([k, v]) => [en, zh, zh_tw, ja].forEach((d, i) => { d[k] = v[i]; }));
 const DICTS: Record<Lang, Dict> = { en, zh, zh_tw, ja };
 
-const Ctx = createContext<{ lang: Lang; setLang: (l: Lang) => void; t: (k: string) => string; L: (label: any) => string }>({ lang: 'en', setLang: () => {}, t: (k) => k, L: () => '' });
+const Ctx = createContext<{ lang: Lang; setLang: (l: Lang) => void; t: (k: string, vars?: Record<string, string | number>) => string; L: (label: any) => string }>({ lang: 'en', setLang: () => {}, t: (k) => k, L: () => '' });
 
 export function I18nProvider({ children, initial }: { children: ReactNode; initial: Lang }) {
   const [lang, setLangState] = useState<Lang>(initial);
   useEffect(() => { document.documentElement.lang = lang === 'zh' ? 'zh-Hans' : lang === 'zh_tw' ? 'zh-Hant' : lang; }, [lang]);
   const setLang = (l: Lang) => { document.cookie = `lang=${l};path=/;max-age=31536000;samesite=lax`; setLangState(l); };
-  const t = (k: string) => DICTS[lang][k] ?? en[k] ?? k;
+  const t = (k: string, vars: Record<string, string | number> = {}) => (DICTS[lang][k] ?? en[k] ?? k).replace(/\{(\w+)\}/g, (m, v) => String(vars[v] ?? m));
   /** taxonomy labels {en, zh, zh_tw?, ja?} */
   const L = (label: any) => (label ? label[lang] ?? (lang === 'zh_tw' ? label.zh : undefined) ?? label.en ?? '' : '');
   return <Ctx.Provider value={{ lang, setLang, t, L }}>{children}</Ctx.Provider>;

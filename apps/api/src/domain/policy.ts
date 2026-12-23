@@ -1,4 +1,5 @@
 import { one, q } from '../lib/db.js';
+import { config } from '../lib/config.js';
 import type { Rating } from './taxonomy.js';
 
 export type Mode = 'blocked' | 'sfw_only' | 'nsfw_with_av' | 'nsfw_self_declared';
@@ -67,6 +68,7 @@ export interface Access {
 export async function computeAccess(user: UserLike | null, ipCountry: string, ipSub: string | null): Promise<Access> {
   let policy = await policyFor(ipCountry, ipSub);
   if (user?.country_code) policy = strictest(policy, await policyFor(user.country_code));
+  if (config.DEMO_MODE) policy = strictest(policy, { ...policy, mode: 'sfw_only', av_required: false });
   const needs: string[] = [];
   if (policy.mode === 'blocked') return { policy, ipCountry, allowed: [], ageVerified: null, l1: false, nsfwEligible: false, needs: ['region_blocked'] };
 

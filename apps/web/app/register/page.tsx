@@ -3,6 +3,7 @@ import Link from 'next/link';
 import { useState } from 'react';
 import { api } from '@/lib/api';
 import { useI18n } from '@/lib/i18n';
+import { useDemo, useDemoLogin } from '@/lib/demo';
 import { useMe } from '@/lib/me';
 import { AuthCard, ErrorText, Field, useAction } from '@/components/Form';
 
@@ -13,12 +14,21 @@ export default function Register() {
   const { refresh } = useMe();
   const [f, setF] = useState({ email: '', password: '', birth_year: '', country_code: 'US', accept: false });
   const [done, setDone] = useState<any>(null);
+  const demo = useDemo();
+  const tryDemo = useDemoLogin();
   const a = useAction();
   const year = new Date().getFullYear();
   const submit = (e: React.FormEvent) => { e.preventDefault(); a.run(async () => {
     const r = await api('/auth/register', { body: { email: f.email, password: f.password, birth_year: Number(f.birth_year), country_code: f.country_code, accept_terms: f.accept, locale: lang } });
     await refresh(); setDone(r);
   }); };
+  if (demo) return (
+    <AuthCard title={t('nav.register')}>
+      <p className="text-sm text-white/80">{t('demo.login')}</p>
+      <button className="btn-primary w-full" onClick={tryDemo.start} disabled={tryDemo.busy}>{t('demo.try')}</button>
+      <ErrorText error={tryDemo.error} />
+    </AuthCard>
+  );
   if (done) return (
     <AuthCard title="Check your email">
       <p className="text-sm text-white/80">We sent a verification link to {f.email}. Verify to start generating and receive your SFW welcome credits.</p>

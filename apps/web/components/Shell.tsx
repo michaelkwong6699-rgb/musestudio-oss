@@ -4,11 +4,14 @@ import { usePathname, useRouter } from 'next/navigation';
 import { useEffect, useState, type ReactNode } from 'react';
 import { LANGS, useI18n } from '@/lib/i18n';
 import { MeProvider, useMe } from '@/lib/me';
+import { useDemo, useDemoLogin } from '@/lib/demo';
 import { api } from '@/lib/api';
 
 function Nav() {
   const { t, lang, setLang } = useI18n();
   const { me, refresh } = useMe();
+  const demo = useDemo();
+  const tryDemo = useDemoLogin();
   const path = usePathname();
   const router = useRouter();
   const [open, setOpen] = useState(false);
@@ -36,6 +39,8 @@ function Nav() {
               {isStaff && <Link href="/admin" className="btn-ghost !px-3 !py-1 text-xs">{t('nav.admin')}</Link>}
               <button onClick={() => setOpen(!open)} className="btn-ghost !px-3 !py-1 text-xs">{me.display_name ?? me.email.split('@')[0]} ▾</button>
             </>
+          ) : demo ? (
+            <button onClick={tryDemo.start} disabled={tryDemo.busy} className="btn-primary !py-1.5">{t('demo.try')}</button>
           ) : (
             <>
               <Link href="/login" className="text-sm text-muted hover:text-white">{t('nav.login')}</Link>
@@ -82,11 +87,18 @@ function Footer() {
   );
 }
 
+function DemoBar() {
+  const { t } = useI18n();
+  return <p role="note" className="bg-amber-500/15 px-4 py-2 text-center text-xs text-amber-200">{t('demo.bar')}</p>;
+}
+
 export function Shell({ children }: { children: ReactNode }) {
+  const demo = useDemo();
   const path = usePathname();
   const bare = path.startsWith('/age-gate') || path.startsWith('/blocked') || path.startsWith('/admin');
   return (
     <MeProvider>
+      {demo && <DemoBar />}
       {bare ? children : (<><Nav /><main className="mx-auto min-h-[70vh] max-w-7xl px-4 py-8">{children}</main><Footer /></>)}
     </MeProvider>
   );

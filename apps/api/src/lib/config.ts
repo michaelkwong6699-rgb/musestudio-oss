@@ -6,6 +6,12 @@ const list = z.string().optional().transform((v) => (v ? v.split(',').map((s) =>
 const schema = z.object({
   NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
   PORT: z.coerce.number().default(4000),
+  HOST: z.string().default('0.0.0.0'),
+  /**
+   * Public demo site: placeholder drawings, SFW only, throw-away accounts. Payments, sign-up with an email
+   * address, uploads and age verification are switched off, and real services are refused at start-up.
+   */
+  DEMO_MODE: bool(false),
   PUBLIC_BASE_URL: z.string().default('http://localhost:3000'),
   API_PUBLIC_URL: z.string().default('http://localhost:3000/api/v1'),
   DATABASE_URL: z.string().default('postgres://muse:muse@localhost:5432/muse'),
@@ -20,6 +26,8 @@ const schema = z.object({
   GEO_COUNTRY_HEADER: z.string().default('cf-ipcountry'),
   GEO_SUBDIVISION_HEADER: z.string().default('cf-region-code'),
   GEO_DEFAULT_COUNTRY: z.string().default('XX'),
+  /** Header with the visitor's IP address, set by the CDN or hosting platform */
+  CLIENT_IP_HEADER: z.string().default('cf-connecting-ip'),
   /** In non-production you may simulate a country with ?__country=GB or the dev_country cookie */
   GEO_DEV_OVERRIDE: bool(true),
   /**
@@ -98,13 +106,19 @@ export function assertProductionSafety() {
   const problems: string[] = [];
   if (config.SESSION_SECRET.startsWith('dev-')) problems.push('SESSION_SECRET must be set');
   if (config.DATA_ENCRYPTION_KEY.startsWith('dev-')) problems.push('DATA_ENCRYPTION_KEY must be set');
-  if (config.NOWPAYMENTS_MODE === 'mock') problems.push('NOWPAYMENTS_MODE=mock is not allowed in production');
+  if (config.DEMO_MODE) {
+    if (config.NOWPAYMENTS_MODE !== 'mock') problems.push('NOWPAYMENTS_MODE must be mock in demo mode');
+    if (config.AGE_VERIFICATION_VENDOR !== 'mock') problems.push('AGE_VERIFICATION_VENDOR must be mock in demo mode');
+    if (config.MODERATION_DRIVER !== 'mock') problems.push('MODERATION_DRIVER must be mock in demo mode');
+  } else {
+    if (config.NOWPAYMENTS_MODE === 'mock') problems.push('NOWPAYMENTS_MODE=mock is not allowed in production');
+    if (config.AGE_VERIFICATION_VENDOR === 'mock') problems.push('AGE_VERIFICATION_VENDOR=mock is not allowed in production');
+    if (config.MODERATION_DRIVER === 'mock') problems.push('MODERATION_DRIVER=mock is not allowed in production');
+    if (!config.PROXY_SHARED_SECRET || config.PROXY_SHARED_SECRET.length < 24) problems.push('PROXY_SHARED_SECRET must be set (24+ chars) so geo / client-IP headers cannot be forged');
+  }
   if (config.NOWPAYMENTS_IPN_SECRET.startsWith('dev-')) problems.push('NOWPAYMENTS_IPN_SECRET must be set');
-  if (config.AGE_VERIFICATION_VENDOR === 'mock') problems.push('AGE_VERIFICATION_VENDOR=mock is not allowed in production');
   if (config.AGE_VERIFICATION_WEBHOOK_SECRET.startsWith('dev-')) problems.push('AGE_VERIFICATION_WEBHOOK_SECRET must be set');
-  if (config.MODERATION_DRIVER === 'mock') problems.push('MODERATION_DRIVER=mock is not allowed in production');
   if (config.GEO_DEV_OVERRIDE) problems.push('GEO_DEV_OVERRIDE must be false in production');
-  if (!config.PROXY_SHARED_SECRET || config.PROXY_SHARED_SECRET.length < 24) problems.push('PROXY_SHARED_SECRET must be set (24+ chars) so geo / client-IP headers cannot be forged');
   if (problems.length) {
     throw new Error('Refusing to start in production:\n - ' + problems.join('\n - '));
   }

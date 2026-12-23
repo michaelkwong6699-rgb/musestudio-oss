@@ -3,6 +3,7 @@ import Link from 'next/link';
 import { useEffect, useState } from 'react';
 import { api, useChargeOnce } from '@/lib/api';
 import { useI18n } from '@/lib/i18n';
+import { useDemo } from '@/lib/demo';
 import { useMe } from '@/lib/me';
 import { Chip } from '@/components/Chip';
 import { ErrorText, useAction } from '@/components/Form';
@@ -19,6 +20,7 @@ export default function Credits() {
   const [bal, setBal] = useState<any>(null);
   const [pkg, setPkg] = useState<string>('');
   const [cur, setCur] = useState('usdttrc20');
+  const demo = useDemo();
   const a = useAction();
   const chargeOnce = useChargeOnce();
   const failed = (e: Error) => a.setError(e.message);
@@ -40,7 +42,7 @@ export default function Credits() {
         <div className="card p-5"><p className="text-xs text-muted">{t('cr.held')}</p><p className="font-display text-3xl">{me.credits.held}</p></div>
         <div className="card p-5 text-xs text-muted">{bal?.expiring_soon?.length ? bal.expiring_soon.map((e: any, i: number) => <p key={i}>{e.remaining} expire on {new Date(e.expires_at).toLocaleDateString()}</p>) : <p>{t('cr.nature')}</p>}</div>
       </div>
-      <section className="card space-y-5 p-5">
+      {demo ? <p className="card p-5 text-sm text-white/80">{t('demo.pay')}</p> : <section className="card space-y-5 p-5">
         <h2 className="font-display text-2xl">{t('cr.buy')}</h2>
         <div className="grid gap-3 sm:grid-cols-4">
           {pkgs.map((p) => (
@@ -58,7 +60,7 @@ export default function Credits() {
         <ErrorText error={a.error} />
         <button className="btn-primary px-6 py-3" onClick={pay} disabled={a.busy || !pkg || !me.email_verified}>{t('cr.pay')} (NOWPayments)</button>
         <p className="text-xs text-muted">{t('cr.nature')}</p>
-      </section>
+      </section>}
       <div className="grid gap-6 lg:grid-cols-2">
         <section className="card p-5">
           <h3 className="mb-3 font-semibold">{t('cr.orders')}</h3>

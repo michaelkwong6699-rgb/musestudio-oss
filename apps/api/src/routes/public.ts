@@ -4,7 +4,7 @@ import { q } from '../lib/db.js';
 import { access, AGE_COOKIE } from '../http/context.js';
 import { taxonomyPayload } from '../domain/taxonomy.js';
 import { allSettings } from '../lib/settings.js';
-import { isProd } from '../lib/config.js';
+import { config, isProd } from '../lib/config.js';
 
 export async function publicRoutes(app: FastifyInstance) {
   app.get('/health', async () => ({ ok: true }));
@@ -30,6 +30,6 @@ export async function publicRoutes(app: FastifyInstance) {
   app.get('/site', async () => {
     const s = await allSettings();
     const pick = ['site_name', 'legal_entity_name', 'legal_entity_jurisdiction', 'legal_entity_address', 'legal_entity_reg_no', 'support_email', 'legal_email', 'dmca_agent', 'legal_pages_draft'];
-    return Object.fromEntries(pick.map((k) => [k, s[k]]));
+    return { ...Object.fromEntries(pick.map((k) => [k, s[k]])), demo: config.DEMO_MODE };
   });
 }

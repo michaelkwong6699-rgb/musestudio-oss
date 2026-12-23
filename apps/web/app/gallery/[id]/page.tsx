@@ -37,9 +37,9 @@ export default function Detail({ params }: { params: Promise<{ id: string }> }) 
             <dl className="grid grid-cols-[110px_1fr] gap-y-1.5 text-sm">
               {[['ethnicity', r.identity.ethnicity.join(', ')], ['age', r.identity.age], ['body', r.appearance.body], ['hair', `${r.appearance.hair.style} · ${r.appearance.hair.color}`],
                 ['outfit', `${r.outfit.system}: ${r.outfit.items.join(', ')}`], ['pose', `${r.pose.asset_id ?? 'custom'} · ${r.pose.view}`], ['scene', `${r.scene.background} · ${r.scene.lighting} · ${r.scene.lens}`],
-                ['style', r.style], ['rating', r.rating]].map(([k, v]) => (<Fragment key={String(k)}><dt className="text-muted">{k}</dt><dd>{String(v)}</dd></Fragment>))}
+                ['style', r.style], ['rating', r.rating]].map(([k, v]) => (<Fragment key={String(k)}><dt className="text-muted">{t(`rc.${k}`)}</dt><dd>{String(v)}</dd></Fragment>))}
             </dl>
-            <button className="mt-3 text-xs text-accent" onClick={() => navigator.clipboard.writeText(JSON.stringify(r, null, 2))}>Copy JSON</button>
+            <button className="mt-3 text-xs text-accent" onClick={() => navigator.clipboard.writeText(JSON.stringify(r, null, 2))}>{t('rc.copy')}</button>
           </div>
         )}
       </div>

@@ -31,6 +31,9 @@ declare module 'fastify' {
  * Without a configured secret this is true in development only (production refuses to start without one).
  */
 export function fromTrustedProxy(req: FastifyRequest): boolean {
+  // The demo runs web and API in one container: only its own web server can reach the API over loopback, and the
+  // hosting platform overwrites its geo / IP headers on every request that comes in from outside.
+  if (config.DEMO_MODE) return ['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(req.socket.remoteAddress ?? '');
   const secret = config.PROXY_SHARED_SECRET;
   if (!secret) return !isProd;
   const got = req.headers[config.PROXY_SECRET_HEADER.toLowerCase()];
@@ -43,7 +46,7 @@ const header1 = (v: string | string[] | undefined) => (Array.isArray(v) ? v[0] :
 
 export function clientIp(req: FastifyRequest) {
   if (fromTrustedProxy(req)) {
-    const ip = header1(req.headers['cf-connecting-ip']) ?? header1(req.headers['x-forwarded-for'])?.split(',')[0]?.trim();
+    const ip = header1(req.headers[config.CLIENT_IP_HEADER.toLowerCase()]) ?? header1(req.headers['x-forwarded-for'])?.split(',')[0]?.trim();
     if (ip && net.isIP(ip)) return ip;
   }
   return req.socket.remoteAddress ?? req.ip;
@@ -51,8 +54,8 @@ export function clientIp(req: FastifyRequest) {
 
 export function resolveGeo(req: FastifyRequest) {
   const trusted = fromTrustedProxy(req);
-  let country = (trusted ? String(header1(req.headers[config.GEO_COUNTRY_HEADER]) ?? '').toUpperCase() : '') || config.GEO_DEFAULT_COUNTRY;
-  let subdivision = trusted ? header1(req.headers[config.GEO_SUBDIVISION_HEADER])?.toUpperCase() ?? null : null;
+  let country = (trusted ? String(header1(req.headers[config.GEO_COUNTRY_HEADER.toLowerCase()]) ?? '').toUpperCase() : '') || config.GEO_DEFAULT_COUNTRY;
+  let subdivision = trusted ? header1(req.headers[config.GEO_SUBDIVISION_HEADER.toLowerCase()])?.toUpperCase() ?? null : null;
   if (!isProd && config.GEO_DEV_OVERRIDE) {
     const qc = (req.query as any)?.__country || req.headers['x-dev-country'] || req.cookies?.dev_country;
     if (qc) { const [c, s] = String(qc).toUpperCase().split('-'); country = c; subdivision = s ?? null; }

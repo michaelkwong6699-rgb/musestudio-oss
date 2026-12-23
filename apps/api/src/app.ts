@@ -16,6 +16,8 @@ import { supportRoutes } from './routes/support.js';
 import { adminRoutes } from './routes/admin/index.js';
 
 const NO_GEO_BLOCK = [/^\/api\/v1\/webhooks\//, /^\/api\/v1\/health$/, /^\/api\/v1\/admin\//, /^\/api\/v1\/geo$/];
+/** Switched off on the public demo site: anything that takes money, personal data or files. */
+const DEMO_OFF = [/^\/api\/v1\/auth\/(register|magic-link)$/, /^\/api\/v1\/payments\/orders$/, /^\/api\/v1\/uploads\//, /^\/api\/v1\/me\/age-verification$/, /^\/api\/v1\/reports$/, /^\/api\/v1\/webhooks\//];
 const NO_CSRF = [/^\/api\/v1\/webhooks\//];
 
 export async function buildApp(): Promise<FastifyInstance> {
@@ -49,6 +51,9 @@ export async function buildApp(): Promise<FastifyInstance> {
       if (a.policy.mode === 'blocked') {
         return reply.code(451).send({ error: { code: 'REGION_BLOCKED', message: 'This service is not available in your region.' } });
       }
+    }
+    if (config.DEMO_MODE && req.method === 'POST' && DEMO_OFF.some((r) => r.test(path))) {
+      return reply.code(403).send({ error: { code: 'DEMO_DISABLED', message: 'This is switched off on the demo site.' } });
     }
     // CSRF: cookie-authenticated writes must carry our custom header (cannot be sent cross-site without CORS, which we don't enable).
     if (!['GET', 'HEAD', 'OPTIONS'].includes(req.method) && !NO_CSRF.some((r) => r.test(path))) {

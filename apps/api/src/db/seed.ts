@@ -1,6 +1,7 @@
 import bcrypt from 'bcryptjs';
 import { existsSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
+import { config } from '../lib/config.js';
 import { pool, q, one, tx } from '../lib/db.js';
 import { migrate } from './migrate.js';
 import { ASSETS, BLOCKLIST, CURRENCIES, PACKAGES, PROVIDERS, REGIONS, ROUTING } from './seedData.js';
@@ -16,6 +17,8 @@ import { generateSecret } from '../lib/totp.js';
 const DEFAULT_DEV_PASSWORD = 'ChangeMe-Dev-2026!';
 const DEV_PASSWORD = process.env.SEED_PASSWORD ?? DEFAULT_DEV_PASSWORD;
 const PROD = process.env.NODE_ENV === 'production';
+/** Demo site: reference data and SFW placeholder pictures, no accounts. The owner account is added only when SEED_ADMIN_EMAIL is set. */
+const DEMO = config.DEMO_MODE;
 
 /**
  * Production seeding loads reference data and creates exactly one superadmin from SEED_ADMIN_EMAIL /
@@ -54,7 +57,7 @@ function privateBlocklist(): [string, string, string?][] {
 }
 
 async function main() {
-  const prodAdmin = PROD ? productionAdmin() : null; // validate before touching the database
+  const prodAdmin = PROD && (!DEMO || process.env.SEED_ADMIN_EMAIL) ? productionAdmin() : null; // validate before touching the database
   await migrate();
   console.log('[seed] regions'); 
   for (const [cc, sub, mode, av, level, censor, label, note] of REGIONS) {
@@ -94,6 +97,7 @@ async function main() {
     const u = await one(`INSERT INTO users(email, password_hash, role, email_verified_at, terms_accepted_at, age_gate_confirmed_at, display_name)
                          VALUES ($1,$2,'superadmin', now(), now(), now(), 'Owner') ON CONFLICT (email) DO NOTHING RETURNING id`, [email, hash]);
     if (!u) { console.log(`[seed] ${email} already exists; left unchanged`); return; }
+    if (DEMO) { console.log(`[seed] superadmin ${email} created; 2FA is set up at the first sign-in`); return; }
     const s = generateSecret();
     await q('UPDATE users SET totp_secret=$2, totp_enabled=true WHERE id=$1', [u.id, encrypt(s)]);
     console.log(`\n[seed] superadmin ${email} created with SEED_PASSWORD.`);
@@ -101,6 +105,11 @@ async function main() {
     return;
   }
 
+  if (!DEMO) await devAccounts();
+  await galleryImages();
+}
+
+async function devAccounts() {
   console.log('[seed] users');
   const hash = await bcrypt.hash(DEV_PASSWORD, 10);
   const mk = async (email: string, role: string, extra: Record<string, unknown> = {}) => {
@@ -150,6 +159,14 @@ async function main() {
     await q("INSERT INTO support_messages(ticket_id, author_id, author_kind, body) VALUES ($1,$2,'user','I think I sent USDT on ERC20 instead of TRC20. Can you help?')", [t.id, demoIds[3]]);
   }
 
+  console.log('\n────────── DEV LOGINS (password: %s) ──────────', DEV_PASSWORD);
+  console.log('Staff accounts have TOTP enabled. Add these secrets to an authenticator app (or run `npm run totp -- <secret>`):');
+  for (const [e, s] of Object.entries(secrets)) console.log(`  ${e.padEnd(28)} TOTP secret: ${s}`);
+  if (!Object.keys(secrets).length) console.log('  (TOTP secrets were printed on the first seed run)');
+  console.log('Demo users: alice@example.com (BR, AV passed), kenji@example.com (JP), mei@example.com (TW), tom@example.com (GB, AV passed), lucia@example.com (AR), minji@example.com (KR)');
+}
+
+async function galleryImages() {
   if (!(await one("SELECT 1 FROM images WHERE visibility='gallery' LIMIT 1"))) {
     console.log('[seed] gallery images (mock pipeline)…');
     const eth = ['european', 'east_asian_chinese', 'japanese', 'korean', 'southeast_asian', 'south_asian', 'middle_eastern', 'latina', 'african', 'mixed'];
@@ -167,8 +184,8 @@ async function main() {
       const e = eth[i % eth.length];
       let [sys, item] = outfits[e];
       let rating: 'sfw' | 'suggestive' | 'nsfw' = 'sfw';
-      if (i % 7 === 3) { rating = 'suggestive'; sys = 'modern'; item = i % 2 ? 'swimsuit_one_piece' : 'lingerie_lace'; }
-      if (i % 11 === 5) { rating = 'nsfw'; sys = 'modern'; item = 'artistic_nude'; }
+      if (!DEMO && i % 7 === 3) { rating = 'suggestive'; sys = 'modern'; item = i % 2 ? 'swimsuit_one_piece' : 'lingerie_lace'; }
+      if (!DEMO && i % 11 === 5) { rating = 'nsfw'; sys = 'modern'; item = 'artistic_nude'; }
       const recipe = RecipeSchema.parse({
         identity: { ethnicity: [e], age: 22 + (i * 7) % 30 },
         appearance: { body: ['slim', 'athletic', 'average', 'curvy', 'plus_size'][i % 5], skin_tone: ['fair', 'light', 'medium', 'olive', 'tan', 'medium_brown', 'deep_brown', 'dark'][i % 8], hair: { style: ['long_straight', 'long_wavy', 'bob', 'updo_bun', 'braids', 'afro', 'curly_shoulder'][i % 7], color: ['black', 'dark_brown', 'brown', 'blonde', 'red', 'auburn'][i % 6] }, eyes: 'brown', makeup: 'natural' },
@@ -184,12 +201,6 @@ async function main() {
     }
     console.log(`[seed] ${n} gallery images`);
   }
-
-  console.log('\n────────── DEV LOGINS (password: %s) ──────────', DEV_PASSWORD);
-  console.log('Staff accounts have TOTP enabled. Add these secrets to an authenticator app (or run `npm run totp -- <secret>`):');
-  for (const [e, s] of Object.entries(secrets)) console.log(`  ${e.padEnd(28)} TOTP secret: ${s}`);
-  if (!Object.keys(secrets).length) console.log('  (TOTP secrets were printed on the first seed run)');
-  console.log('Demo users: alice@example.com (BR, AV passed), kenji@example.com (JP), mei@example.com (TW), tom@example.com (GB, AV passed), lucia@example.com (AR), minji@example.com (KR)');
 }
 
 main().then(() => pool.end()).then(() => process.exit(0)).catch((e) => { console.error(e); process.exit(1); });

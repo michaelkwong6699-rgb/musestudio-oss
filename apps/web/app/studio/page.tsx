@@ -4,6 +4,7 @@ import { Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import { useSearchParams } from 'next/navigation';
 import { api, useChargeOnce } from '@/lib/api';
 import { useI18n } from '@/lib/i18n';
+import { useDemo } from '@/lib/demo';
 import { useMe, useTaxonomy } from '@/lib/me';
 import { ErrorText, useAction } from '@/components/Form';
 import { Chip } from '@/components/Chip';
@@ -39,6 +40,7 @@ const Sel = ({ label, value, onChange, opts, L }: any) => (
 
 function Studio() {
   const { t, L } = useI18n();
+  const demo = useDemo();
   const { me, refresh } = useMe();
   const tx = useTaxonomy();
   const sp = useSearchParams();
@@ -96,7 +98,7 @@ function Studio() {
     refresh();
   });
   const saveChar = () => a.run(async () => {
-    const name = prompt('Character name'); if (!name) return;
+    const name = prompt(t('st.char_name')); if (!name) return;
     const c = await api('/characters', { body: { name, recipe: r } });
     setChars([c, ...chars]); setCharacterId(c.id);
   });
@@ -121,10 +123,10 @@ function Studio() {
         {chars.length > 0 && (
           <Section title={t('studio.characters')}>
             <div className="flex flex-wrap gap-1.5">
-              <Chip on={!characterId} onClick={() => setCharacterId(null)}>— none —</Chip>
+              <Chip on={!characterId} onClick={() => setCharacterId(null)}>{t('st.none')}</Chip>
               {chars.map((c) => <Chip key={c.id} on={characterId === c.id} onClick={() => loadChar(c)}>{c.name}</Chip>)}
             </div>
-            {locked && <p className="text-xs text-muted">Identity & appearance are locked to this character; change outfit, pose and scene freely.</p>}
+            {locked && <p className="text-xs text-muted">{t('st.locked')}</p>}
           </Section>
         )}
         <fieldset disabled={locked} className="space-y-4 disabled:opacity-60">
@@ -135,16 +137,16 @@ function Studio() {
           </Section>
           <Section title={t('studio.appearance')}>
             <div className="grid grid-cols-2 gap-3 md:grid-cols-3">
-              <Sel label="Body" value={r.appearance.body} onChange={(v: string) => set('appearance.body', v)} opts={tx.bodies} L={L} />
-              <Sel label="Skin" value={r.appearance.skin_tone} onChange={(v: string) => set('appearance.skin_tone', v)} opts={tx.skin_tones} L={L} />
-              <Sel label="Eyes" value={r.appearance.eyes} onChange={(v: string) => set('appearance.eyes', v)} opts={tx.eyes} L={L} />
-              <Sel label="Hair" value={r.appearance.hair.style} onChange={(v: string) => set('appearance.hair.style', v)} opts={byKind('hair')} L={L} />
-              <Sel label="Hair colour" value={r.appearance.hair.color} onChange={(v: string) => set('appearance.hair.color', v)} opts={tx.hair_colors} L={L} />
-              <Sel label="Makeup" value={r.appearance.makeup} onChange={(v: string) => set('appearance.makeup', v)} opts={byKind('makeup')} L={L} />
+              <Sel label={t('st.body')} value={r.appearance.body} onChange={(v: string) => set('appearance.body', v)} opts={tx.bodies} L={L} />
+              <Sel label={t('st.skin')} value={r.appearance.skin_tone} onChange={(v: string) => set('appearance.skin_tone', v)} opts={tx.skin_tones} L={L} />
+              <Sel label={t('st.eyes')} value={r.appearance.eyes} onChange={(v: string) => set('appearance.eyes', v)} opts={tx.eyes} L={L} />
+              <Sel label={t('st.hair')} value={r.appearance.hair.style} onChange={(v: string) => set('appearance.hair.style', v)} opts={byKind('hair')} L={L} />
+              <Sel label={t('st.hair_color')} value={r.appearance.hair.color} onChange={(v: string) => set('appearance.hair.color', v)} opts={tx.hair_colors} L={L} />
+              <Sel label={t('st.makeup')} value={r.appearance.makeup} onChange={(v: string) => set('appearance.makeup', v)} opts={byKind('makeup')} L={L} />
             </div>
             <div className="flex gap-4 text-sm">
-              <label className="flex items-center gap-2"><input type="checkbox" checked={!!r.appearance.freckles} onChange={(e) => set('appearance.freckles', e.target.checked)} /> Freckles</label>
-              <label className="flex items-center gap-2"><input type="checkbox" checked={!!r.appearance.tattoos} onChange={(e) => set('appearance.tattoos', e.target.checked)} /> Tattoos</label>
+              <label className="flex items-center gap-2"><input type="checkbox" checked={!!r.appearance.freckles} onChange={(e) => set('appearance.freckles', e.target.checked)} /> {t('st.freckles')}</label>
+              <label className="flex items-center gap-2"><input type="checkbox" checked={!!r.appearance.tattoos} onChange={(e) => set('appearance.tattoos', e.target.checked)} /> {t('st.tattoos')}</label>
             </div>
           </Section>
         </fieldset>
@@ -155,19 +157,19 @@ function Studio() {
         <Section title={t('studio.pose')}>
           <Chips opts={byKind('pose')} value={r.pose.asset_id ?? ''} onChange={(v) => setR({ ...r, pose: { asset_id: v, view: r.pose.view } })} L={L} />
           <Chips opts={tx.views} value={r.pose.view} onChange={(v) => set('pose.view', v)} L={L} />
-          <div className="flex flex-wrap items-center gap-2 text-xs text-muted">
+          {!demo && <div className="flex flex-wrap items-center gap-2 text-xs text-muted">
             <span>{t('studio.upload_pose')}:</span>
             <input ref={fileRef} type="file" accept="image/png,image/jpeg,image/webp" className="text-xs" />
-            <button type="button" className="btn-ghost !py-1 text-xs" onClick={upload}>Upload</button>
-            {r.pose.upload_id && <span className="badge bg-emerald-500/20 text-emerald-300">custom skeleton</span>}
-            <span className="w-full">Photos of real people are rejected automatically.</span>
-          </div>
+            <button type="button" className="btn-ghost !py-1 text-xs" onClick={upload}>{t('st.upload')}</button>
+            {r.pose.upload_id && <span className="badge bg-emerald-500/20 text-emerald-300">{t('st.custom_pose')}</span>}
+            <span className="w-full">{t('st.no_photos')}</span>
+          </div>}
         </Section>
         <Section title={t('studio.scene')}>
           <Chips opts={byKind('scene')} value={r.scene.background} onChange={(v) => set('scene.background', v)} L={L} />
           <div className="grid grid-cols-2 gap-3">
-            <Sel label="Lighting" value={r.scene.lighting} onChange={(v: string) => set('scene.lighting', v)} opts={tx.lighting} L={L} />
-            <Sel label="Lens" value={r.scene.lens} onChange={(v: string) => set('scene.lens', v)} opts={tx.lenses} L={L} />
+            <Sel label={t('st.lighting')} value={r.scene.lighting} onChange={(v: string) => set('scene.lighting', v)} opts={tx.lighting} L={L} />
+            <Sel label={t('st.lens')} value={r.scene.lens} onChange={(v: string) => set('scene.lens', v)} opts={tx.lenses} L={L} />
           </div>
         </Section>
         <Section title={t('studio.style')}>
@@ -178,9 +180,9 @@ function Studio() {
         </Section>
         <Section title={t('studio.output')}>
           <div className="grid grid-cols-3 gap-3">
-            <Sel label="Count" value={r.output.count} onChange={(v: string) => set('output.count', Number(v))} opts={[1, 2, 3, 4].map((n) => ({ code: n, label: { en: String(n) } }))} L={L} />
-            <Sel label="Aspect" value={r.output.aspect} onChange={(v: string) => set('output.aspect', v)} opts={tx.aspects.map((x: string) => ({ code: x, label: { en: x } }))} L={L} />
-            <Sel label="Resolution" value={r.output.resolution} onChange={(v: string) => set('output.resolution', v)} opts={tx.resolutions.map((x: string) => ({ code: x, label: { en: x === 'hd' ? 'HD 1536' : 'Standard 1024' } }))} L={L} />
+            <Sel label={t('st.count')} value={r.output.count} onChange={(v: string) => set('output.count', Number(v))} opts={[1, 2, 3, 4].map((n) => ({ code: n, label: { en: String(n) } }))} L={L} />
+            <Sel label={t('st.aspect')} value={r.output.aspect} onChange={(v: string) => set('output.aspect', v)} opts={tx.aspects.map((x: string) => ({ code: x, label: { en: x } }))} L={L} />
+            <Sel label={t('st.resolution')} value={r.output.resolution} onChange={(v: string) => set('output.resolution', v)} opts={tx.resolutions.map((x: string) => ({ code: x, label: { en: t(x === 'hd' ? 'st.hd' : 'st.standard') } }))} L={L} />
           </div>
           <label className="block"><span className="label">{t('studio.extra')}</span>
             <textarea className="input" maxLength={300} rows={2} value={r.extra_text} onChange={(e) => set('extra_text', e.target.value)} /></label>
@@ -193,9 +195,9 @@ function Studio() {
             <span className="text-sm text-muted">{t('studio.cost')}</span>
             <span className="font-display text-2xl text-gold">{est?.credits ?? '—'} <span className="text-xs text-muted">{t('studio.credits')}</span></span>
           </div>
-          <p className="text-xs text-muted">Balance ◆ {me.credits.available}{me.credits.promo_available ? ` (${me.credits.promo_available} bonus, SFW only)` : ''}</p>
-          {est?.warnings?.includes('CONTENT_POLICY') && <p className="text-xs text-rose-300">Your extra details don’t meet our content policy.</p>}
-          {est?.warnings?.includes('NO_PROVIDER_AVAILABLE') && <p className="text-xs text-amber-300">No generator is available for this combination right now.</p>}
+          <p className="text-xs text-muted">{t('st.balance')} ◆ {me.credits.available}{me.credits.promo_available ? ` (${t('st.bonus', { n: me.credits.promo_available })})` : ''}</p>
+          {est?.warnings?.includes('CONTENT_POLICY') && <p className="text-xs text-rose-300">{t('st.policy')}</p>}
+          {est?.warnings?.includes('NO_PROVIDER_AVAILABLE') && <p className="text-xs text-amber-300">{t('st.no_provider')}</p>}
           {est?.error && <p className="text-xs text-rose-300">{est.error}</p>}
           <ErrorText error={a.error} />
           <button className="btn-primary w-full py-3" onClick={generate} disabled={a.busy || !me.email_verified || (job && ['queued', 'running'].includes(job.status))}>{t('studio.generate')}</button>
@@ -208,18 +210,18 @@ function Studio() {
             {['queued', 'running'].includes(job.status) && <div className="flex items-center gap-2 text-sm text-muted"><span className="h-3 w-3 animate-ping rounded-full bg-accent" />{t('studio.running')}</div>}
             {job.status === 'blocked_input' || job.status === 'blocked_output' ? <p className="text-sm text-rose-300">{t('studio.blocked')}</p> : null}
             {job.status === 'failed' && <p className="text-sm text-amber-300">{t('studio.failed')}</p>}
-            {job.status === 'partial' && <p className="text-xs text-amber-300">{job.blocked_count > 0 ? `${job.blocked_count} image(s) withheld by safety review and not charged.` : `${job.image_count - job.images.length} image(s) could not be produced and were not charged.`}</p>}
+            {job.status === 'partial' && <p className="text-xs text-amber-300">{job.blocked_count > 0 ? t('st.withheld', { n: job.blocked_count }) : t('st.missing', { n: job.image_count - job.images.length })}</p>}
             <div className="grid grid-cols-2 gap-2">{job.images?.map((i: any) => <ImageCard key={i.id} img={i} warning={me.region.warning_label} />)}</div>
-            {job.credits_charged != null && <p className="text-xs text-muted">Charged {job.credits_charged} credits.</p>}
+            {job.credits_charged != null && <p className="text-xs text-muted">{t('st.charged', { n: job.credits_charged })}</p>}
           </div>
         )}
         {history.length > 0 && (
           <div className="card p-4">
-            <h3 className="mb-2 text-sm font-semibold">Recent</h3>
+            <h3 className="mb-2 text-sm font-semibold">{t('st.recent')}</h3>
             <div className="grid grid-cols-4 gap-1.5">
               {history.flatMap((h) => h.images).slice(0, 16).map((i: any) => <ImageCard key={i.id} img={i} warning={me.region.warning_label} />)}
             </div>
-            <Link href="/my" className="mt-2 block text-right text-xs text-accent">All →</Link>
+            <Link href="/my" className="mt-2 block text-right text-xs text-accent">{t('st.all')} →</Link>
           </div>
         )}
       </aside>

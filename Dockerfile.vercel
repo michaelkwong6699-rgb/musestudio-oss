@@ -1,0 +1,30 @@
+# The public demo site on Vercel's container runtime: Postgres, Redis, API, worker and web in one image (see scripts/demo.mjs).
+# Placeholder drawings, SFW only, throw-away accounts, no payments. Data is temporary: a restart or a new deployment resets it.
+# Optional project settings: SEED_ADMIN_EMAIL + SEED_PASSWORD (16+ characters) add an owner account; 2FA is set up at the first sign-in.
+FROM node:22-bookworm-slim AS build
+WORKDIR /app
+ENV NEXT_TELEMETRY_DISABLED=1 API_INTERNAL_URL=http://127.0.0.1:4000 GEO_COUNTRY_HEADER=x-vercel-ip-country CLIENT_IP_HEADER=x-vercel-forwarded-for
+COPY package.json package-lock.json ./
+COPY apps/api/package.json apps/api/
+COPY apps/web/package.json apps/web/
+RUN npm ci
+COPY apps apps
+RUN npm -w apps/api run build && npm -w apps/web run build && npm prune --omit=dev --workspace apps/api
+
+FROM node:22-bookworm-slim
+RUN mkdir -p /etc/postgresql-common && echo 'create_main_cluster = false' > /etc/postgresql-common/createcluster.conf \
+ && apt-get update && apt-get install -y --no-install-recommends postgresql-15 redis-server fontconfig fonts-dejavu-core ca-certificates \
+ && rm -rf /var/lib/apt/lists/*
+WORKDIR /app
+# The web build brings its own small node_modules; the API's go next to its code so the two never mix.
+COPY --from=build /app/apps/web/.next/standalone ./
+COPY --from=build /app/apps/web/.next/static apps/web/.next/static
+COPY --from=build /app/apps/web/public apps/web/public
+COPY --from=build /app/node_modules apps/api/node_modules
+COPY --from=build /app/apps/api/package.json apps/api/package.json
+COPY --from=build /app/apps/api/dist apps/api/dist
+COPY scripts/demo.mjs scripts/demo.mjs
+ENV NODE_ENV=production PORT=80 NEXT_TELEMETRY_DISABLED=1
+RUN node scripts/demo.mjs prepare
+EXPOSE 80
+CMD ["node", "scripts/demo.mjs"]

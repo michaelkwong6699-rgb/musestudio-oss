@@ -19,6 +19,7 @@ import { comparePassword, loginGuard } from '../lib/loginGuard.js';
 
 const STAFF = new Set(['moderator', 'finance', 'support', 'admin', 'superadmin']);
 const password = z.string().min(10).max(200);
+const DEMO_CREDITS = 500;
 const guard = loginGuard(redis);
 const tooMany = () => new ApiError(429, 'TOO_MANY_ATTEMPTS', 'Too many failed sign-in attempts. Try again in 15 minutes, or use an email sign-in link.');
 
@@ -70,6 +71,18 @@ export async function authRoutes(app: FastifyInstance) {
     await sendMail(b.email, 'Verify your email', `Confirm your email: ${config.PUBLIC_BASE_URL}/verify-email?token=${token}`);
     await createSession(reply, req, u!.id);
     return { id: u!.id, email_verification_sent: true, ...(isProd ? {} : { dev_verify_token: token }) };
+  });
+
+  /** Demo site only: a throw-away account, so nobody has to leave an email address. */
+  app.post('/auth/demo', strict, async (req, reply) => {
+    if (!config.DEMO_MODE) throw forbidden();
+    const u = (await one<{ id: string }>(
+      `INSERT INTO users(email, password_hash, birth_year, country_code, email_verified_at, terms_accepted_at, age_gate_confirmed_at, last_ip_country, display_name)
+       VALUES ($1,'!',1990,$2, now(), now(), CASE WHEN $3 THEN now() END, $2, 'Demo') RETURNING id`,
+      [`demo-${randomToken().slice(0, 16).toLowerCase()}@demo.invalid`, req.geo.country, hasAgeGate(req)]))!;
+    await tx((c) => grantPromo(c, u.id, DEMO_CREDITS, `signup:${u.id}`, 'Demo credits'));
+    await createSession(reply, req, u.id);
+    return { ok: true };
   });
 
   app.post('/auth/verify-email', async (req) => {

@@ -1,6 +1,7 @@
 'use client';
 import { useState } from 'react';
 import { api } from '@/lib/api';
+import { useDemo } from '@/lib/demo';
 import { useI18n } from '@/lib/i18n';
 import { useMe } from '@/lib/me';
 import { ErrorText, useAction } from '@/components/Form';
@@ -10,12 +11,13 @@ const REASONS: [string, string][] = [['minor', 'Appears to depict a minor / ç–‘ä
 export function ReportButton({ targetType, targetId }: { targetType: 'image' | 'character' | 'user'; targetId: string }) {
   const { t } = useI18n();
   const { me } = useMe();
+  const demo = useDemo();
   const [open, setOpen] = useState(false);
   const [reason, setReason] = useState('minor');
   const [detail, setDetail] = useState('');
   const [done, setDone] = useState(false);
   const a = useAction();
-  if (!me) return null;
+  if (!me || demo) return null;
   const submit = () => a.run(async () => { await api('/reports', { body: { target_type: targetType, target_id: targetId, reason, detail } }); setDone(true); });
   return (
     <>

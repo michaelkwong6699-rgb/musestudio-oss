@@ -2,6 +2,7 @@ import './globals.css';
 import { cookies } from 'next/headers';
 import type { Metadata } from 'next';
 import { I18nProvider, type Lang } from '@/lib/i18n';
+import { DemoProvider } from '@/lib/demo';
 import { Shell } from '@/components/Shell';
 
 export const metadata: Metadata = {
@@ -17,7 +18,7 @@ export default async function RootLayout({ children }: { children: React.ReactNo
     <html lang={lang}>
       <body className="font-sans antialiased">
         <I18nProvider initial={['en', 'zh', 'zh_tw', 'ja'].includes(lang) ? lang : 'en'}>
-          <Shell>{children}</Shell>
+          <DemoProvider demo={['1', 'true'].includes(process.env.DEMO_MODE ?? '')}><Shell>{children}</Shell></DemoProvider>
         </I18nProvider>
       </body>
     </html>

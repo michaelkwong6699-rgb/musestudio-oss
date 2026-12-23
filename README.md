@@ -61,6 +61,18 @@ scripts/test-all.sh      # everything, on a FRESH database (drops and re-seeds D
 - `scripts/web-smoke.mjs`: every public and admin page in a real browser, failing on any page error or API 5xx
 - `scripts/web-flows.mjs`: click-through journeys (register → verify → generate → pay → ticket; admin note/tag/reply/sync)
 
+## Demo site (Vercel container)
+
+`Dockerfile.vercel` builds one image with everything inside: Postgres, Redis, API, worker and web, started by `scripts/demo.mjs`.
+It runs with `DEMO_MODE=1`:
+
+- placeholder drawings only, SFW everywhere; blocked regions stay blocked
+- visitors get a throw-away account with one click; email sign-up, payments, uploads, reports and age verification answer 403
+- the API refuses to start if a real payment, age-verification or moderation service is configured
+- data is temporary: a restart, a new deployment or a second instance starts from the prepared demo data
+
+Optional project settings: `SEED_ADMIN_EMAIL` and `SEED_PASSWORD` (16+ characters) create an owner account; 2FA is set up at the first sign-in.
+
 ## Plugging in real services
 
 | What | How |

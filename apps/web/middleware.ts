@@ -4,6 +4,7 @@ const API = process.env.API_INTERNAL_URL ?? 'http://localhost:4000';
 const GEO_HEADER = (process.env.GEO_COUNTRY_HEADER ?? 'cf-ipcountry').toLowerCase();
 // Proof that the request came through our CDN / proxy. Passed through untouched; the API verifies it.
 const PROXY_SECRET_HEADER = (process.env.PROXY_SECRET_HEADER ?? 'x-origin-auth').toLowerCase();
+const CLIENT_IP_HEADER = (process.env.CLIENT_IP_HEADER ?? 'cf-connecting-ip').toLowerCase();
 const DEV_OVERRIDE = process.env.NODE_ENV !== 'production' && process.env.GEO_DEV_OVERRIDE !== 'false';
 // Pages reachable before the 18+ gate: the gate itself, the 451 page and text-only legal pages.
 const GATE_FREE = [/^\/age-gate/, /^\/blocked/, /^\/legal\//, /^\/admin/, /^\/robots\.txt$/];
@@ -31,7 +32,7 @@ export async function middleware(req: NextRequest) {
       if (c) headers[GEO_HEADER] = c;
       const sub = req.headers.get('cf-region-code');
       if (sub) headers['cf-region-code'] = sub;
-      for (const h of ['cf-connecting-ip', 'x-forwarded-for', PROXY_SECRET_HEADER]) { const v = req.headers.get(h); if (v) headers[h] = v; }
+      for (const h of [CLIENT_IP_HEADER, 'x-forwarded-for', PROXY_SECRET_HEADER]) { const v = req.headers.get(h); if (v) headers[h] = v; }
       if (DEV_OVERRIDE && devCountry) headers['x-dev-country'] = devCountry;
       const r = await fetch(`${API}/api/v1/geo`, { headers, cache: 'no-store' });
       const geo = r.status === 451 ? { blocked: true } : await r.json();
