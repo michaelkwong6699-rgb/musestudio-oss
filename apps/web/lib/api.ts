@@ -5,7 +5,20 @@ export class ApiErr extends Error {
   constructor(public status: number, public code: string, message: string, public details?: any) { super(message); }
 }
 
-export async function api<T = any>(path: string, opts: { method?: string; body?: any; idem?: string; raw?: boolean } = {}): Promise<T> {
+/**
+ * The demo site can run in several copies, each with its own accounts, and a request may reach any of them.
+ * While a demo account is open in this browser, "not signed in" is tried again: another try usually reaches the right copy.
+ */
+export const DEMO_TRIES = 9;
+const demoOpen = (open?: boolean) => {
+  try {
+    if (open === undefined) return localStorage.getItem('demo') === '1';
+    if (open) localStorage.setItem('demo', '1'); else localStorage.removeItem('demo');
+  } catch { /* storage switched off */ }
+  return !!open;
+};
+
+export async function api<T = any>(path: string, opts: { method?: string; body?: any; idem?: string; raw?: boolean } = {}, tries = 0): Promise<T> {
   const headers: Record<string, string> = { 'x-ms-csrf': '1' };
   if (opts.body !== undefined && !(opts.body instanceof FormData)) headers['content-type'] = 'application/json';
   if (opts.idem) headers['idempotency-key'] = opts.idem;
@@ -14,6 +27,12 @@ export async function api<T = any>(path: string, opts: { method?: string; body?:
     headers, credentials: 'same-origin',
     body: opts.body === undefined ? undefined : opts.body instanceof FormData ? opts.body : JSON.stringify(opts.body),
   });
+  if (path === '/auth/demo' && res.ok) demoOpen(true);
+  if (path === '/auth/logout') demoOpen(false);
+  if (res.status === 401 && !path.startsWith('/auth/') && demoOpen()) {
+    if (tries < DEMO_TRIES) { await new Promise((r) => setTimeout(r, 60 + 40 * tries)); return api<T>(path, opts, tries + 1); }
+    demoOpen(false);
+  }
   if (opts.raw) return res as any;
   const text = await res.text();
   const data = text ? (() => { try { return JSON.parse(text); } catch { return text; } })() : null;

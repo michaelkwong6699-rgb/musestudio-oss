@@ -1,6 +1,8 @@
 'use client';
 import Link from 'next/link';
 import { useState } from 'react';
+import { DEMO_TRIES } from '@/lib/api';
+import { useDemo } from '@/lib/demo';
 import { useI18n } from '@/lib/i18n';
 
 export type Img = { id: string; rating: string; url: string; thumb_url: string; width?: number; height?: number; censored?: boolean; style?: string; ethnicity?: string[]; status?: string };
@@ -12,11 +14,15 @@ export const RatingBadge = ({ r }: { r: string }) => <span className={`badge ${R
 export function ImageCard({ img, href, warning, full }: { img: Img; href?: string; warning?: string | null; full?: boolean }) {
   const { t } = useI18n();
   const [revealed, setRevealed] = useState(img.rating !== 'nsfw');
-  const src = full ? img.url : img.thumb_url;
+  const demo = useDemo();
+  // demo site: a picture made here exists in one copy of the site only, so a failed load is tried again (see lib/api.ts)
+  const [tries, setTries] = useState(0);
+  const url = full ? img.url : img.thumb_url;
+  const src = tries ? `${url}${url.includes('?') ? '&' : '?'}try=${tries}` : url;
   const inner = (
     <div className="group relative overflow-hidden rounded-xl bg-panel2">
       {/* eslint-disable-next-line @next/next/no-img-element */}
-      <img src={src} alt="AI-generated fictional adult" loading="lazy" width={img.width} height={img.height}
+      <img src={src} alt="AI-generated fictional adult" loading="lazy" onError={() => { if (demo && tries < DEMO_TRIES) setTimeout(() => setTries(tries + 1), 100 + 50 * tries); }} width={img.width} height={img.height}
         className={`h-auto w-full transition duration-300 ${revealed ? '' : 'scale-110 blur-2xl'} ${href ? 'group-hover:opacity-90' : ''}`} />
       <div className="absolute left-2 top-2 flex gap-1"><RatingBadge r={img.rating} />{img.censored && <span className="badge bg-black/50 text-white">mosaic</span>}</div>
       {!revealed && (

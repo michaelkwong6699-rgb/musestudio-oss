@@ -6,7 +6,7 @@
  */
 import { spawn, spawnSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
-import { chownSync, cpSync, existsSync, mkdirSync, rmSync } from 'node:fs';
+import { chownSync, cpSync, existsSync, mkdirSync, rmSync, readFileSync, writeFileSync } from 'node:fs';
 import { connect } from 'node:net';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -29,7 +29,10 @@ const env = {
   STORAGE_DRIVER: 'local', STORAGE_LOCAL_DIR: join(dir, 'storage'),
   GEO_COUNTRY_HEADER: 'x-vercel-ip-country', GEO_SUBDIVISION_HEADER: 'x-vercel-ip-country-region', CLIENT_IP_HEADER: 'x-vercel-forwarded-for',
 };
-for (const k of ['SESSION_SECRET', 'DATA_ENCRYPTION_KEY', 'NOWPAYMENTS_IPN_SECRET', 'AGE_VERIFICATION_WEBHOOK_SECRET']) env[k] ||= secret();
+// Every copy of the image shares one set of random secrets, made at build time: a picture link signed by one copy opens in the others.
+const SECRETS = join(DEMO_DATA_DIR, 'secrets.json');
+const shared = !prepare && existsSync(SECRETS) ? JSON.parse(readFileSync(SECRETS, 'utf8')) : {};
+for (const k of ['SESSION_SECRET', 'DATA_ENCRYPTION_KEY', 'NOWPAYMENTS_IPN_SECRET', 'AGE_VERIFICATION_WEBHOOK_SECRET']) env[k] ||= shared[k] ??= secret();
 const site = env.PUBLIC_BASE_URL || (env.VERCEL_PROJECT_PRODUCTION_URL ? `https://${env.VERCEL_PROJECT_PRODUCTION_URL}` : `http://localhost:${PORT}`);
 Object.assign(env, { PUBLIC_BASE_URL: site, API_PUBLIC_URL: `${site}/api/v1` });
 
@@ -90,7 +93,7 @@ try {
   if (prepare || env.SEED_ADMIN_EMAIL) {
     try { run('seed', process.execPath, ['apps/api/dist/db/seed.js']); } catch (e) { if (prepare) throw e; console.error(`[demo] owner account not created: ${e.message}`); }
   }
-  if (prepare) { console.log('[demo] prepared'); await stop(0); }
+  if (prepare) { writeFileSync(SECRETS, JSON.stringify(shared), { mode: 0o600 }); console.log('[demo] prepared'); await stop(0); }
   start('api', process.execPath, ['apps/api/dist/server.js'], { env: { ...env, HOST: '127.0.0.1', PORT: API_PORT, AUTO_MIGRATE: 'false' } });
   start('worker', process.execPath, ['apps/api/dist/worker.js'], { env: { ...env, WORKER_CONCURRENCY: '2' } });
   await port(API_PORT, 'api');
