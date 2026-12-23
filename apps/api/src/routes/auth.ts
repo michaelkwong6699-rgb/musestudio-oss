@@ -9,7 +9,8 @@ import { sha256, randomToken, encrypt, decrypt } from '../lib/crypto.js';
 import { sendMail } from '../lib/mailer.js';
 import { audit } from '../lib/audit.js';
 import { ApiError, badRequest, forbidden, unauthorized } from '../lib/errors.js';
-import { access, createSession, requireUser, SESSION_COOKIE, AGE_COOKIE, hasAgeGate, clientIp } from '../http/context.js';
+import { newDemoToken, openDemoAccount } from '../domain/demo.js';
+import { access, createSession, setSessionCookie, requireUser, SESSION_COOKIE, AGE_COOKIE, hasAgeGate, clientIp } from '../http/context.js';
 import { policyFor } from '../domain/policy.js';
 import { balances, grantPromo } from '../domain/ledger.js';
 import { startVerification, handleAvWebhook, signAvWebhook } from '../domain/ageVerification.js';
@@ -19,7 +20,6 @@ import { comparePassword, loginGuard } from '../lib/loginGuard.js';
 
 const STAFF = new Set(['moderator', 'finance', 'support', 'admin', 'superadmin']);
 const password = z.string().min(10).max(200);
-const DEMO_CREDITS = 500;
 const guard = loginGuard(redis);
 const tooMany = () => new ApiError(429, 'TOO_MANY_ATTEMPTS', 'Too many failed sign-in attempts. Try again in 15 minutes, or use an email sign-in link.');
 
@@ -76,12 +76,9 @@ export async function authRoutes(app: FastifyInstance) {
   /** Demo site only: a throw-away account, so nobody has to leave an email address. */
   app.post('/auth/demo', strict, async (req, reply) => {
     if (!config.DEMO_MODE) throw forbidden();
-    const u = (await one<{ id: string }>(
-      `INSERT INTO users(email, password_hash, birth_year, country_code, email_verified_at, terms_accepted_at, age_gate_confirmed_at, last_ip_country, display_name)
-       VALUES ($1,'!',1990,$2, now(), now(), CASE WHEN $3 THEN now() END, $2, 'Demo') RETURNING id`,
-      [`demo-${randomToken().slice(0, 16).toLowerCase()}@demo.invalid`, req.geo.country, hasAgeGate(req)]))!;
-    await tx((c) => grantPromo(c, u.id, DEMO_CREDITS, `signup:${u.id}`, 'Demo credits'));
-    await createSession(reply, req, u.id);
+    const token = newDemoToken();
+    await openDemoAccount(token, req.geo.country);
+    setSessionCookie(reply, token, config.SESSION_TTL_HOURS);
     return { ok: true };
   });
 

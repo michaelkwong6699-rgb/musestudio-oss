@@ -6,6 +6,7 @@ import { access, idemKey, requireAgeGate, requireUser } from '../http/context.js
 import { createGeneration, createVariation, prepare } from '../domain/generation.js';
 import { RecipeSchema } from '../domain/recipe.js';
 import { serializeImage } from './catalog.js';
+import { config } from '../lib/config.js';
 import { onJobEvent } from '../lib/queue.js';
 import { badRequest, notFound } from '../lib/errors.js';
 import { checkPoseUpload } from '../safety/upload.js';
@@ -25,6 +26,22 @@ async function jobView(job: any, forceCensor: boolean) {
   };
 }
 
+/** Demo site: a later question about this job may reach another copy (see domain/demo.ts), so wait and answer with the pictures themselves. */
+async function finishedJob(id: string, forceCensor: boolean) {
+  let job: any;
+  for (const end = Date.now() + 30_000; ; await new Promise((r) => setTimeout(r, 100))) {
+    job = await one('SELECT * FROM generation_jobs WHERE id=$1', [id]);
+    if (!['queued', 'running'].includes(job.status) || Date.now() > end) break;
+  }
+  const view = await jobView(job, forceCensor);
+  const inline = async (url: string) => {
+    const key = decodeURIComponent(new URL(url, 'http://x').pathname.split('/files/')[1] ?? '');
+    return key.endsWith('.webp') ? `data:image/webp;base64,${(await storage.get('main', key)).toString('base64')}` : url;
+  };
+  view.images = await Promise.all(view.images.map(async (i) => ({ ...i, url: await inline(i.url), thumb_url: await inline(i.thumb_url) })));
+  return { status: job.status, job: view };
+}
+
 export async function studioRoutes(app: FastifyInstance) {
   app.post('/studio/estimate', async (req) => {
     const u = requireUser(req);
@@ -42,7 +59,7 @@ export async function studioRoutes(app: FastifyInstance) {
     requireAgeGate(req);
     const a = await access(req);
     const r = await createGeneration(u, a, req.body as any, idemKey(req), req.geo.country);
-    return reply.code(202).send(r);
+    return reply.code(202).send(config.DEMO_MODE ? { ...r, ...(await finishedJob(r.job_id, a.policy.force_censor)) } : r);
   });
 
   app.get('/generations', async (req) => {

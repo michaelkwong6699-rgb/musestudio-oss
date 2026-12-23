@@ -4,6 +4,7 @@ import net from 'node:net';
 import { one, q } from '../lib/db.js';
 import { config, isProd } from '../lib/config.js';
 import { sha256, randomToken } from '../lib/crypto.js';
+import { openDemoAccount } from '../domain/demo.js';
 import { computeAccess, type Access } from '../domain/policy.js';
 import { forbidden, unauthorized } from '../lib/errors.js';
 
@@ -63,15 +64,16 @@ export function resolveGeo(req: FastifyRequest) {
   return { country: country.slice(0, 2), subdivision };
 }
 
-export async function loadSession(req: FastifyRequest): Promise<SessionUser | null> {
-  const tok = req.cookies?.[SESSION_COOKIE];
-  if (!tok) return null;
-  const u = await one<SessionUser>(
+const findSession = (tok: string) => one<SessionUser>(
     `SELECT u.id, u.email, u.role, u.status, u.birth_year, u.nsfw_enabled, u.country_code, u.email_verified_at, u.totp_enabled, u.display_name, u.locale,
             u.age_gate_confirmed_at, s.id AS session_id, s.mfa_passed
      FROM sessions s JOIN users u ON u.id = s.user_id
      WHERE s.token_hash=$1 AND s.expires_at > now() AND u.status NOT IN ('banned','deleted','suspended')`, [sha256(tok)]);
-  return u ?? null;
+
+export async function loadSession(req: FastifyRequest): Promise<SessionUser | null> {
+  const tok = req.cookies?.[SESSION_COOKIE];
+  if (!tok) return null;
+  return (await findSession(tok)) ?? ((await openDemoAccount(tok, req.geo.country)) ? (await findSession(tok)) ?? null : null);
 }
 
 export async function createSession(reply: FastifyReply, req: FastifyRequest, userId: string, opts: { admin?: boolean; mfaPassed?: boolean } = {}) {
@@ -79,6 +81,10 @@ export async function createSession(reply: FastifyReply, req: FastifyRequest, us
   const hours = opts.admin ? config.ADMIN_SESSION_TTL_HOURS : config.SESSION_TTL_HOURS;
   await q("INSERT INTO sessions(token_hash, user_id, mfa_passed, ip, user_agent, expires_at) VALUES ($1,$2,$3,$4,$5, now() + ($6 || ' hours')::interval)",
     [sha256(token), userId, !!opts.mfaPassed, clientIp(req), String(req.headers['user-agent'] ?? '').slice(0, 300), String(hours)]);
+  setSessionCookie(reply, token, hours);
+}
+
+export function setSessionCookie(reply: FastifyReply, token: string, hours: number) {
   reply.setCookie(SESSION_COOKIE, token, { path: '/', httpOnly: true, sameSite: 'lax', secure: isProd, maxAge: hours * 3600 });
 }
 

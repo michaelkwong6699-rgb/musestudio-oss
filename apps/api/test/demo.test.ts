@@ -87,6 +87,22 @@ describe.skipIf(!base)('demo mode: a seeded site', () => {
     expect(me).toMatchObject({ role: 'user', email_verified: true, allowed_ratings: ['sfw'], nsfw_eligible: false });
     expect(me.credits.available).toBeGreaterThanOrEqual(300);
   });
+  // Vercel runs several copies of the site, each with its own database; a visitor's next request may reach any of them.
+  it('recognises a visitor who signed in on another copy of the site', async () => {
+    const { newDemoToken } = await import('../src/domain/demo.js');
+    const cookie = `age_gate=1; ms_sess=${newDemoToken()}`;
+    const all = await Promise.all(Array.from({ length: 8 }, () => call('GET', '/me', { cookie })));
+    expect(all.map((r) => r.statusCode)).toEqual(Array(8).fill(200));
+    expect(new Set(all.map((r) => r.json().id)).size).toBe(1);
+    expect((await call('GET', '/me', { cookie })).json().credits.available).toBe((await call('GET', '/me', { cookie: (await demoUser()).cookie })).json().credits.available);
+  });
+  it('refuses a changed or expired visitor token', async () => {
+    const { newDemoToken } = await import('../src/domain/demo.js');
+    const [kind, , exp, sig] = newDemoToken().split('.');
+    for (const t of [[kind, '11111111-1111-4111-8111-111111111111', exp, sig].join('.'), newDemoToken(-1), `${kind}.x`]) {
+      expect((await call('GET', '/me', { cookie: `age_gate=1; ms_sess=${t}` })).statusCode).toBe(401);
+    }
+  });
   it('is SFW only in every region and still blocks blocked regions', async () => {
     const { cookie } = await demoUser();
     for (const country of ['HK', 'TW', 'AR', 'US']) expect((await call('GET', '/me', { cookie, country })).json().allowed_ratings).toEqual(['sfw']);
@@ -112,9 +128,16 @@ describe.skipIf(!base)('demo mode: a seeded site', () => {
       outfit: { system: 'modern', items: ['evening_gown'] }, pose: { asset_id: 'walking', view: 'front' }, scene: { background: 'garden', lighting: 'golden_hour', lens: '85mm' },
       style: 'photoreal', rating: 'sfw', output: { count: 1, aspect: '2:3', resolution: 'standard', seed: 1 }, extra_text: '',
     };
-    const r = await call('POST', '/generations', { cookie, payload: { recipe } });
+    // the answer carries the finished pictures, because a later question about the job may reach another copy
+    const sent = call('POST', '/generations', { cookie, payload: { recipe } });
+    let queued: any;
+    while (!(queued = await db.one("SELECT id FROM generation_jobs WHERE status='queued'"))) await new Promise((r) => setTimeout(r, 20));
+    await (await import('../src/worker.js')).runGeneration(queued.id, 0, 1);
+    const r = await sent;
     expect(r.statusCode, r.body).toBe(202);
-    await (await import('../src/worker.js')).runGeneration(r.json().job_id, 0, 1);
+    expect(r.json()).toMatchObject({ job_id: queued.id, status: 'succeeded' });
+    expect(r.json().job.images).toHaveLength(1);
+    expect(r.json().job.images[0].thumb_url).toMatch(/^data:image\//);
     expect((await call('GET', `/generations/${r.json().job_id}`, { cookie })).json().status).toBe('succeeded');
     expect((await call('POST', '/generations', { cookie, payload: { recipe: { ...recipe, rating: 'nsfw' } } })).statusCode).toBeGreaterThanOrEqual(400);
   });

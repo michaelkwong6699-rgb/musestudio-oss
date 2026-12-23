@@ -95,7 +95,8 @@ function Studio() {
 
   const generate = () => a.run(async () => {
     const res = await chargeOnce('/generations', { recipe: r, character_id: characterId ?? undefined });
-    setJob({ id: res.job_id, status: res.status, images: [] });
+    setJob(res.job ?? { id: res.job_id, status: res.status, images: [] });
+    if (res.job) setHistory((hst) => [res.job, ...hst.filter((x) => x.id !== res.job.id)]);
     refresh();
   });
   const saveChar = () => a.run(async () => {
