@@ -84,7 +84,8 @@ function Studio() {
   useEffect(() => {
     if (!job || !['queued', 'running'].includes(job.status)) return;
     const h = setInterval(async () => {
-      const j = await api(`/generations/${job.id}`).catch(() => null); // connection hiccup: ask again next second
+      // connection hiccup: ask again next second. "No such job" (the demo site lost it) is final, so the visitor can start again.
+      const j = await api(`/generations/${job.id}`).catch((e) => (e.status === 404 ? { ...job, status: 'failed' } : null));
       if (!j) return;
       setJob(j);
       if (!['queued', 'running'].includes(j.status)) { refresh(); setHistory((hst) => [j, ...hst.filter((x) => x.id !== j.id)]); }
