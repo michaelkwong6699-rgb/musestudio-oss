@@ -8,8 +8,9 @@ export class ApiErr extends Error {
 /**
  * The demo site can run in several copies, each with its own accounts, and a request may reach any of them.
  * While a demo account is open in this browser, "not signed in" is tried again: another try usually reaches the right copy.
+ * If none does, that copy is gone or out of reach: open a new demo account instead of leaving the visitor signed out.
  */
-export const DEMO_TRIES = 20;
+export const DEMO_TRIES = 12;
 const demoOpen = (open?: boolean) => {
   try {
     if (open === undefined) return localStorage.getItem('demo') === '1';
@@ -17,6 +18,10 @@ const demoOpen = (open?: boolean) => {
   } catch { /* storage switched off */ }
   return !!open;
 };
+
+let renewing: Promise<boolean> | null = null;
+const renewDemo = () => (renewing ??= fetch('/api/v1/auth/demo', { method: 'POST', headers: { 'x-ms-csrf': '1', 'content-type': 'application/json' }, credentials: 'same-origin', body: '{}' })
+  .then((r) => r.ok, () => false).finally(() => { setTimeout(() => { renewing = null; }, 10_000); }));
 
 export async function api<T = any>(path: string, opts: { method?: string; body?: any; idem?: string; raw?: boolean } = {}, tries = 0): Promise<T> {
   const headers: Record<string, string> = { 'x-ms-csrf': '1' };
@@ -28,9 +33,9 @@ export async function api<T = any>(path: string, opts: { method?: string; body?:
     body: opts.body === undefined ? undefined : opts.body instanceof FormData ? opts.body : JSON.stringify(opts.body),
   });
   if (path === '/auth/demo' && res.ok) demoOpen(true);
-  if (path === '/auth/logout') demoOpen(false);
-  if (res.status === 401 && !path.startsWith('/auth/') && tries < DEMO_TRIES && demoOpen()) {
-    await new Promise((r) => setTimeout(r, Math.min(60 + 20 * tries, 250)));
+  if (path === '/auth/logout' || (path.startsWith('/auth/') && path.endsWith('login') && res.ok)) demoOpen(false);
+  if (res.status === 401 && !path.startsWith('/auth/') && tries < 2 * DEMO_TRIES && demoOpen() && (tries !== DEMO_TRIES || await renewDemo())) {
+    await new Promise((r) => setTimeout(r, Math.min(60 + 20 * (tries % DEMO_TRIES), 250)));
     return api<T>(path, opts, tries + 1);
   }
   if (opts.raw) return res as any;
