@@ -30,7 +30,8 @@ const env = {
   GEO_COUNTRY_HEADER: 'x-vercel-ip-country', GEO_SUBDIVISION_HEADER: 'x-vercel-ip-country-region', CLIENT_IP_HEADER: 'x-vercel-forwarded-for',
 };
 // Every copy of the image shares one set of random secrets, made at build time: a picture link signed by one copy opens in the others.
-const SECRETS = join(DEMO_DATA_DIR, 'secrets.json');
+// Next to the data, not in it: the data is copied by an ordinary user, and only root may read this file.
+const SECRETS = `${DEMO_DATA_DIR}-secrets.json`;
 const shared = !prepare && existsSync(SECRETS) ? JSON.parse(readFileSync(SECRETS, 'utf8')) : {};
 for (const k of ['SESSION_SECRET', 'DATA_ENCRYPTION_KEY', 'NOWPAYMENTS_IPN_SECRET', 'AGE_VERIFICATION_WEBHOOK_SECRET']) env[k] ||= shared[k] ??= secret();
 const site = env.PUBLIC_BASE_URL || (env.VERCEL_PROJECT_PRODUCTION_URL ? `https://${env.VERCEL_PROJECT_PRODUCTION_URL}` : `http://localhost:${PORT}`);

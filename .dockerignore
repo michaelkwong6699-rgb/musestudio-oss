@@ -8,4 +8,4 @@
 .git
 # Real blocklist terms stay on the machine that owns them
 **/private
-demo-data
+demo-data*
