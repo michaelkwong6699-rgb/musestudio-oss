@@ -9,7 +9,7 @@ export class ApiErr extends Error {
  * The demo site can run in several copies, each with its own accounts, and a request may reach any of them.
  * While a demo account is open in this browser, "not signed in" is tried again: another try usually reaches the right copy.
  */
-export const DEMO_TRIES = 9;
+export const DEMO_TRIES = 20;
 const demoOpen = (open?: boolean) => {
   try {
     if (open === undefined) return localStorage.getItem('demo') === '1';
@@ -29,9 +29,9 @@ export async function api<T = any>(path: string, opts: { method?: string; body?:
   });
   if (path === '/auth/demo' && res.ok) demoOpen(true);
   if (path === '/auth/logout') demoOpen(false);
-  if (res.status === 401 && !path.startsWith('/auth/') && demoOpen()) {
-    if (tries < DEMO_TRIES) { await new Promise((r) => setTimeout(r, 60 + 40 * tries)); return api<T>(path, opts, tries + 1); }
-    demoOpen(false);
+  if (res.status === 401 && !path.startsWith('/auth/') && tries < DEMO_TRIES && demoOpen()) {
+    await new Promise((r) => setTimeout(r, Math.min(60 + 20 * tries, 250)));
+    return api<T>(path, opts, tries + 1);
   }
   if (opts.raw) return res as any;
   const text = await res.text();

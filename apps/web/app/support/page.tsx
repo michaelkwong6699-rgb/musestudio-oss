@@ -3,6 +3,7 @@ import Link from 'next/link';
 import { useEffect, useState } from 'react';
 import { api } from '@/lib/api';
 import { useI18n } from '@/lib/i18n';
+import { SignInFirst } from '@/components/SignInFirst';
 import { useMe } from '@/lib/me';
 import { ErrorText, Field, useAction } from '@/components/Form';
 
@@ -15,7 +16,7 @@ export default function Support() {
   const a = useAction();
   const load = () => api('/support/tickets').then((r) => setItems(r.items)).catch((e) => a.setError(e.message));
   useEffect(() => { if (me) load(); }, [me?.id]);
-  if (!me) return <Link href="/login" className="text-accent">{t('nav.login')}</Link>;
+  if (!me) return <SignInFirst />;
   const submit = (e: React.FormEvent) => { e.preventDefault(); a.run(async () => { await api('/support/tickets', { body: f }); setF({ subject: '', body: '', category: 'general' }); load(); }); };
   return (
     <div className="grid gap-6 lg:grid-cols-2">

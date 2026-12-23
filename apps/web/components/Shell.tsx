@@ -9,7 +9,7 @@ import { api } from '@/lib/api';
 
 function Nav() {
   const { t, lang, setLang } = useI18n();
-  const { me, refresh } = useMe();
+  const { me, loading, refresh } = useMe();
   const demo = useDemo();
   const tryDemo = useDemoLogin();
   const path = usePathname();
@@ -40,7 +40,7 @@ function Nav() {
               <button onClick={() => setOpen(!open)} className="btn-ghost !px-3 !py-1 text-xs">{me.display_name ?? me.email.split('@')[0]} ▾</button>
             </>
           ) : demo ? (
-            <button onClick={tryDemo.start} disabled={tryDemo.busy} className="btn-primary !py-1.5">{t('demo.try')}</button>
+            <button onClick={tryDemo.start} disabled={tryDemo.busy || loading} className="btn-primary !py-1.5">{t('demo.try')}</button>
           ) : (
             <>
               <Link href="/login" className="text-sm text-muted hover:text-white">{t('nav.login')}</Link>

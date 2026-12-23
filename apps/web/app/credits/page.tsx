@@ -4,6 +4,7 @@ import { useEffect, useState } from 'react';
 import { api, useChargeOnce } from '@/lib/api';
 import { useI18n } from '@/lib/i18n';
 import { useDemo } from '@/lib/demo';
+import { SignInFirst } from '@/components/SignInFirst';
 import { useMe } from '@/lib/me';
 import { Chip } from '@/components/Chip';
 import { ErrorText, useAction } from '@/components/Form';
@@ -29,7 +30,7 @@ export default function Credits() {
     api('/payments/currencies').then((r) => setCurs(r.items)).catch(failed);
     if (me) { api('/payments/orders').then((r) => setOrders(r.items)).catch(failed); api('/credits/ledger').then((r) => setLedger(r.items)).catch(failed); api('/credits/balance').then(setBal).catch(failed); }
   }, [me?.id]);
-  if (!me) return <p className="text-muted"><Link href="/login" className="text-accent">{t('nav.login')}</Link></p>;
+  if (!me) return <SignInFirst />;
   const pay = () => a.run(async () => {
     const o = await chargeOnce('/payments/orders', { package_id: pkg, pay_currency: cur, mode: 'invoice' });
     window.location.href = o.invoice_url;

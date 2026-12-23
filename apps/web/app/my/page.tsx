@@ -3,6 +3,7 @@ import Link from 'next/link';
 import { useEffect, useState } from 'react';
 import { api, useChargeOnce } from '@/lib/api';
 import { useI18n } from '@/lib/i18n';
+import { SignInFirst } from '@/components/SignInFirst';
 import { useMe } from '@/lib/me';
 import { ImageCard, Masonry } from '@/components/ImageCard';
 
@@ -23,7 +24,7 @@ export default function My() {
     api('/characters').then((r) => setChars(r.items)).catch(failed); api('/favorites').then((r) => setFavs(r.items)).catch(failed);
   };
   useEffect(() => { if (me) load(); }, [me?.id]);
-  if (!me) return <Link href="/login" className="text-accent">{t('nav.login')}</Link>;
+  if (!me) return <SignInFirst />;
   const vary = async (id: string) => { try { await chargeOnce(`/images/${id}/variations`, {}); setTab('history'); setTimeout(load, 1500); } catch (e: any) { setError(e.message); } };
   const del = async (id: string) => { if (confirm(t('my.delete_image'))) { await api(`/images/${id}`, { method: 'DELETE' }).then(load, (e) => setError(e.message)); } };
   const delChar = async (id: string) => { if (confirm(t('my.delete_char'))) { await api(`/characters/${id}`, { method: 'DELETE' }).then(load, (e) => setError(e.message)); } };

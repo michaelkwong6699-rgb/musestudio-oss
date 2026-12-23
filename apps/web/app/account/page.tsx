@@ -1,8 +1,8 @@
 'use client';
-import Link from 'next/link';
 import { useState } from 'react';
 import { api } from '@/lib/api';
 import { useI18n } from '@/lib/i18n';
+import { SignInFirst } from '@/components/SignInFirst';
 import { useMe } from '@/lib/me';
 import { ErrorText, useAction } from '@/components/Form';
 
@@ -13,7 +13,7 @@ export default function Account() {
   const [twofa, setTwofa] = useState<any>(null);
   const [code, setCode] = useState('');
   const [year, setYear] = useState('');
-  if (!me) return <p className="text-muted"><Link href="/login" className="text-accent">{t('nav.login')}</Link></p>;
+  if (!me) return <SignInFirst />;
   const startAv = () => a.run(async () => { const r = await api('/me/age-verification', { body: {} }); window.location.href = r.redirect_url; });
   const toggleNsfw = (v: boolean) => a.run(async () => { await api('/me/preferences', { method: 'PATCH', body: { nsfw_enabled: v } }); await refresh(); });
   const setup2fa = () => a.run(async () => setTwofa(await api('/me/2fa/setup', { body: {} })));

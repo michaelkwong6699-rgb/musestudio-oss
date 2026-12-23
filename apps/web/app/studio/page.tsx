@@ -41,7 +41,7 @@ const Sel = ({ label, value, onChange, opts, L }: any) => (
 function Studio() {
   const { t, L } = useI18n();
   const demo = useDemo();
-  const { me, refresh } = useMe();
+  const { me, loading, refresh } = useMe();
   const tx = useTaxonomy();
   const sp = useSearchParams();
   const [r, setR] = useState<Recipe>(DEFAULT);
@@ -111,6 +111,7 @@ function Studio() {
   });
 
   if (!tx) return <p className="text-muted">{t('common.loading')}</p>;
+  if (!me && loading) return <p className="text-muted">…</p>;
   if (!me) return <div className="card mx-auto max-w-md p-8 text-center"><p>{t('studio.login')}</p><Link href="/login" className="btn-primary mt-4">{t('nav.login')}</Link></div>;
 
   const locked = !!characterId;
