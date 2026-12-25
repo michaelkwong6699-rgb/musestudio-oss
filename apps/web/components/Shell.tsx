@@ -100,6 +100,7 @@ export function Shell({ children }: { children: ReactNode }) {
     <MeProvider>
       {demo && <DemoBar />}
       {bare ? children : (<><Nav /><main className="mx-auto min-h-[70vh] max-w-7xl px-4 py-8">{children}</main><Footer /></>)}
+      {!path.startsWith('/admin') && <script src="https://support-hub-black-ten.vercel.app/widget.js" data-site="musestudio" defer></script>}
     </MeProvider>
   );
 }
